@@ -23,6 +23,7 @@
 import express from 'express'
 import cors from 'cors'
 import dotenv from 'dotenv'
+import { existsSync } from 'fs'
 import { resolve, dirname } from 'path'
 import { fileURLToPath } from 'url'
 import { ProxyAgent } from 'undici'
@@ -210,9 +211,23 @@ app.get('/api/tripo/model', async (req, res) => {
   }
 })
 
+// ---------- 静态资源托管（生产环境） ----------
+// 部署时 Vite 构建产物与 server/ 位于同一输出目录，静态根为 server 的上级目录。
+// 仅当该目录存在已构建的前端（index.html + assets/）时启用，避免影响本地开发。
+const STATIC_ROOT = resolve(__dirname, '..')
+if (existsSync(resolve(STATIC_ROOT, 'index.html')) && existsSync(resolve(STATIC_ROOT, 'assets'))) {
+  app.use(express.static(STATIC_ROOT, { index: 'index.html' }))
+  // SPA 回退：非 API 的 GET 请求返回 index.html
+  app.get(/^(?!\/api\/).*/, (_req, res, next) => {
+    if (_req.method !== 'GET') return next()
+    res.sendFile(resolve(STATIC_ROOT, 'index.html'))
+  })
+  console.log('[static] 已启用静态托管:', STATIC_ROOT)
+}
+
 // ---------- 启动 ----------
 
-app.listen(PORT, () => {
+app.listen(PORT, '0.0.0.0', () => {
   console.log(`\n  Tripo V3 (H3.1 / P1) API 代理服务器已启动`)
   console.log(`  → http://localhost:${PORT}`)
   console.log(`  → POST /api/tripo/upload    (上传文件 → file_token)`)
