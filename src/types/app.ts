@@ -40,7 +40,7 @@ export type ModelShape = 'bottle' | 'box' | 'can' | 'jar'
 export type ActiveModelId = string | null
 
 /** 输出分辨率 */
-export type ResolutionOption = '1080x1080' | '1600x1200' | '1920x1080' | '1080x1920'
+export type ResolutionOption = '1080x1080' | '1600x1200' | '1920x1080' | '1080x1920' | '3840x2160' | '2160x3840'
 
 /** 背景样式 */
 export type BackgroundStyle = 'white' | 'light-gray' | 'dark' | 'transparent' | 'scene' | 'blue' | 'warm'
@@ -837,6 +837,8 @@ export const RESOLUTION_OPTIONS = [
   { value: '1600x1200', label: '1600 × 1200', ratio: '4:3 标准比例' },
   { value: '1920x1080', label: '1920 × 1080', ratio: '16:9 宽屏' },
   { value: '1080x1920', label: '1080 × 1920', ratio: '9:16 竖屏' },
+  { value: '3840x2160', label: '3840 × 2160', ratio: '4K 超高清' },
+  { value: '2160x3840', label: '2160 × 3840', ratio: '4K 竖屏' },
 ] as const
 
 export const BACKGROUND_STYLES: Array<{
@@ -889,16 +891,40 @@ export interface ShapeDetectionOptions {
    * 未提供时按「中等填充 0.6」默认处理。
    */
   fillRatio?: number
+  /**
+   * 用户输入的产品名称。当名称包含明确类型关键词（如“瓶”“盒”“罐”）时，
+   * 优先按名称判断，而不是仅看图片宽高比。
+   */
+  productName?: string
+}
+
+const SHAPE_KEYWORDS: Record<ModelShape, string[]> = {
+  bottle: ['瓶', 'bottle', 'vial', 'flask', '管', 'tube', '喷雾', 'spray', '泵头', 'pump', '精华', '精油', '洗发水', '沐浴露'],
+  box: ['盒', 'box', '礼盒', '套装', 'pack', 'carton', 'package'],
+  can: ['罐', 'can', '圆筒', 'cylinder', '气雾罐', '喷雾罐', '易拉罐', '饮料罐'],
+  jar: ['罐', 'jar', '面霜', '膏', 'cream', '膏体', '面膜罐', '广口罐'],
+}
+
+function inferShapeFromProductName(productName: string): ModelShape | null {
+  if (!productName) return null
+  const lower = productName.toLowerCase()
+  for (const [type, keywords] of Object.entries(SHAPE_KEYWORDS)) {
+    if (keywords.some(k => lower.includes(k.toLowerCase()))) {
+      return type as ModelShape
+    }
+  }
+  return null
 }
 
 /**
- * 根据上传图片的自然宽高，启发式判断最贴近的示例模型形状。
+ * 根据上传图片的自然宽高 + 产品名称关键词，启发式判断最贴近的示例模型形状。
  * 阈值基于常见电商主图比例：
  *   - jar:    高/宽 < 1.15 （矮胖，或宽度 ≥ 高度）
  *   - box:    1.15 ≤ 高/宽 < 1.45 （方正包装）
  *   - can:    1.45 ≤ 高/宽 < 2.0 （饮料罐 / 圆罐）
  *   - bottle: 高/宽 ≥ 2.0 （细长瓶子）
  *
+ * 当 productName 包含明确类型词时优先按名称判断。
  * 返回值供 Viewer3D 切换 modelShape；用户也可以手动改。
  */
 export function detectModelShapeFromImage(
@@ -909,6 +935,10 @@ export function detectModelShapeFromImage(
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     return 'bottle'
   }
+
+  // 优先按产品名称关键词判断
+  const nameBased = inferShapeFromProductName(opts.productName || '')
+  if (nameBased) return nameBased
 
   const aspectH = height / width // 高/宽比
   const fillRatio = typeof opts.fillRatio === 'number'
@@ -943,3 +973,207 @@ export const MODEL_SHAPE_META: Record<ModelShape, ModelShapeMeta> = {
   jar:    { label: '广口罐', hint: '矮胖容器 · 高宽比 < 1.15'  }
 }
 
+// ============================
+// 商品摄影模式（Product Photography Mode）
+// ============================
+
+export type PhotographyCameraPreset = 'front' | 'angle' | 'top' | 'low'
+export type PhotographyFocalLength = 24 | 35 | 50 | 85
+export type PhotographyBackgroundPreset = 'white' | 'gray' | 'black' | 'gradient' | 'brand'
+export type PhotographySchemePreset = 'ecommerce-white' | 'premium' | 'tech' | 'luxury' | 'food'
+
+export interface PhotographyModeState {
+  /** 是否启用商品摄影模式 */
+  enabled: boolean
+  /** 当前相机机位预设 */
+  cameraPreset: PhotographyCameraPreset
+  /** 当前镜头焦距（mm） */
+  focalLength: PhotographyFocalLength
+  /** 当前背景预设 */
+  backgroundPreset: PhotographyBackgroundPreset
+  /** 自定义背景色（当 backgroundPreset 为 brand 时使用） */
+  backgroundColor: string
+  /** 是否显示地面 */
+  floorEnabled: boolean
+  /** 地面颜色 */
+  floorColor: string
+  /** 地面反射强度 0~1 */
+  floorReflection: number
+  /** 地面阴影强度 0~1 */
+  floorShadowIntensity: number
+  /** 当前摄影方案预设 */
+  schemePreset: PhotographySchemePreset
+}
+
+export interface PhotographyModelSize {
+  width: number
+  height: number
+  depth: number
+}
+
+export const PHOTOGRAPHY_CAMERA_PRESETS: Record<
+  PhotographyCameraPreset,
+  { label: string; description: string }
+> = {
+  front: { label: '正面商品图', description: '标准电商正面展示' },
+  angle: { label: '45°商业展示', description: '经典斜侧立体感' },
+  top:   { label: '顶部俯拍',   description: '俯视产品细节' },
+  low:   { label: '低角度高级感', description: '仰拍强调气势' },
+}
+
+export const PHOTOGRAPHY_FOCAL_LENGTHS: PhotographyFocalLength[] = [24, 35, 50, 85]
+
+export const PHOTOGRAPHY_BACKGROUND_PRESETS: Record<
+  PhotographyBackgroundPreset,
+  { label: string; color: string }
+> = {
+  white:    { label: '纯白电商背景', color: '#ffffff' },
+  gray:     { label: '浅灰高级背景', color: '#e8e8e8' },
+  black:    { label: '黑色奢侈背景', color: '#111111' },
+  gradient: { label: '渐变背景',     color: '#f0f4ff' },
+  brand:    { label: '品牌色背景',   color: '#6366f1' },
+}
+
+export interface PhotographySchemeConfig {
+  label: string
+  description: string
+  backgroundPreset: PhotographyBackgroundPreset
+  backgroundColor?: string
+  cameraPreset: PhotographyCameraPreset
+  focalLength: PhotographyFocalLength
+  floorEnabled: boolean
+  floorColor: string
+  floorReflection: number
+  floorShadowIntensity: number
+  /** 摄影模式专用灯光参数（与 StudioLightSystem 解耦） */
+  lights: Array<{
+    name: string
+    type: 'rectArea' | 'directional' | 'spot' | 'point'
+    position: [number, number, number]
+    target?: [number, number, number]
+    intensity: number
+    color: string
+    width?: number
+    height?: number
+  }>
+}
+
+export const PHOTOGRAPHY_SCHEME_PRESETS: Record<PhotographySchemePreset, PhotographySchemeConfig> = {
+  'ecommerce-white': {
+    label: '电商白底',
+    description: '白背景 + 柔光 + 正面摄影',
+    backgroundPreset: 'white',
+    cameraPreset: 'front',
+    focalLength: 50,
+    floorEnabled: true,
+    floorColor: '#ffffff',
+    floorReflection: 0.1,
+    floorShadowIntensity: 0.4,
+    lights: [
+      { name: 'Key Light',  type: 'rectArea', position: [-2, 3, 4], target: [0, 0, 0], intensity: 3, color: '#ffffff', width: 2, height: 1.5 },
+      { name: 'Fill Light', type: 'rectArea', position: [2, 2.5, 3], target: [0, 0, 0], intensity: 1, color: '#ffffff', width: 1.5, height: 1 },
+      { name: 'Rim Light',  type: 'rectArea', position: [0, 3, -3], target: [0, 0, 0], intensity: 1.5, color: '#ffffff', width: 1.5, height: 1 },
+    ],
+  },
+  premium: {
+    label: '高级产品',
+    description: '45度镜头 + 三点布光 + 高反差',
+    backgroundPreset: 'gray',
+    cameraPreset: 'angle',
+    focalLength: 50,
+    floorEnabled: true,
+    floorColor: '#e8e8e8',
+    floorReflection: 0.2,
+    floorShadowIntensity: 0.6,
+    lights: [
+      { name: 'Key Light',  type: 'rectArea', position: [-3, 4, 4], target: [0, 0.5, 0], intensity: 4, color: '#fff8f0', width: 2, height: 1.5 },
+      { name: 'Fill Light', type: 'rectArea', position: [2.5, 2.5, 2], target: [0, 0, 0], intensity: 0.8, color: '#e8f0ff', width: 1.5, height: 1 },
+      { name: 'Rim Light',  type: 'spot',     position: [0, 4, -4], target: [0, 0.5, 0], intensity: 2.5, color: '#fff0d0' },
+    ],
+  },
+  tech: {
+    label: '科技产品',
+    description: '蓝色环境光 + 强轮廓',
+    backgroundPreset: 'gradient',
+    backgroundColor: '#0f172a',
+    cameraPreset: 'angle',
+    focalLength: 35,
+    floorEnabled: true,
+    floorColor: '#0f172a',
+    floorReflection: 0.3,
+    floorShadowIntensity: 0.5,
+    lights: [
+      { name: 'Key Light',  type: 'rectArea', position: [-2.5, 3, 4], target: [0, 0, 0], intensity: 3, color: '#dbeafe', width: 2, height: 1.5 },
+      { name: 'Blue Rim',   type: 'rectArea', position: [2.5, 3, -3], target: [0, 0, 0], intensity: 3, color: '#60a5fa', width: 1.5, height: 1 },
+      { name: 'Cool Fill',  type: 'point',    position: [0, 2, 2], intensity: 0.6, color: '#93c5fd' },
+    ],
+  },
+  luxury: {
+    label: '奢侈品',
+    description: '黑背景 + 强轮廓',
+    backgroundPreset: 'black',
+    cameraPreset: 'low',
+    focalLength: 85,
+    floorEnabled: true,
+    floorColor: '#111111',
+    floorReflection: 0.4,
+    floorShadowIntensity: 0.7,
+    lights: [
+      { name: 'Key Light',  type: 'rectArea', position: [-2, 4, 4], target: [0, 0.5, 0], intensity: 4, color: '#fff4e6', width: 1.5, height: 1 },
+      { name: 'Fill Light', type: 'rectArea', position: [2, 2, 2.5], target: [0, 0, 0], intensity: 0.5, color: '#e8e8e8', width: 1.5, height: 1 },
+      { name: 'Rim Light',  type: 'spot',     position: [0, 3.5, -4], target: [0, 0.8, 0], intensity: 3.5, color: '#ffffff' },
+    ],
+  },
+  food: {
+    label: '食品包装',
+    description: '暖色灯光 + 柔和阴影',
+    backgroundPreset: 'brand',
+    backgroundColor: '#fff7ed',
+    cameraPreset: 'angle',
+    focalLength: 50,
+    floorEnabled: true,
+    floorColor: '#fff7ed',
+    floorReflection: 0.1,
+    floorShadowIntensity: 0.35,
+    lights: [
+      { name: 'Warm Key',  type: 'rectArea', position: [-2.5, 3.5, 4], target: [0, 0, 0], intensity: 3.5, color: '#ffedd5', width: 2, height: 1.5 },
+      { name: 'Soft Fill', type: 'rectArea', position: [2, 2.5, 2.5], target: [0, 0, 0], intensity: 1, color: '#fff7ed', width: 1.5, height: 1 },
+      { name: 'Warm Rim',  type: 'rectArea', position: [0, 3, -3], target: [0, 0, 0], intensity: 1.5, color: '#fed7aa', width: 1.5, height: 1 },
+    ],
+  },
+}
+
+export function getDefaultPhotographyModeState(): PhotographyModeState {
+  const scheme = PHOTOGRAPHY_SCHEME_PRESETS['ecommerce-white']
+  return {
+    enabled: false,
+    cameraPreset: scheme.cameraPreset,
+    focalLength: scheme.focalLength,
+    backgroundPreset: scheme.backgroundPreset,
+    backgroundColor: PHOTOGRAPHY_BACKGROUND_PRESETS[scheme.backgroundPreset].color,
+    floorEnabled: scheme.floorEnabled,
+    floorColor: scheme.floorColor,
+    floorReflection: scheme.floorReflection,
+    floorShadowIntensity: scheme.floorShadowIntensity,
+    schemePreset: 'ecommerce-white',
+  }
+}
+
+export function applyPhotographyScheme(
+  state: PhotographyModeState,
+  scheme: PhotographySchemePreset
+): PhotographyModeState {
+  const config = PHOTOGRAPHY_SCHEME_PRESETS[scheme]
+  return {
+    ...state,
+    schemePreset: scheme,
+    cameraPreset: config.cameraPreset,
+    focalLength: config.focalLength,
+    backgroundPreset: config.backgroundPreset,
+    backgroundColor: config.backgroundColor ?? PHOTOGRAPHY_BACKGROUND_PRESETS[config.backgroundPreset].color,
+    floorEnabled: config.floorEnabled,
+    floorColor: config.floorColor,
+    floorReflection: config.floorReflection,
+    floorShadowIntensity: config.floorShadowIntensity,
+  }
+}
