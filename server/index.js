@@ -171,26 +171,35 @@ app.get('/api/ark/model', async (req, res) => {
       return res.end(buf)
     }
 
-    console.log('[ark] 下载产物 zip:', fileUrl.slice(0, 90))
+    console.log('[ark] 下载产物:', fileUrl.slice(0, 90))
     const response = await fetch(fileUrl, { dispatcher: fetchDispatcher })
     if (!response.ok) {
       throw new Error(`下载产物失败 [${response.status}]`)
     }
-    const zipBuf = new Uint8Array(await response.arrayBuffer())
+    const buf = Buffer.from(await response.arrayBuffer())
 
-    // 解出主模型文件（.glb 优先，其余按请求格式）
-    const entries = unzipSync(zipBuf)
-    const names = Object.keys(entries).filter(n => !n.endsWith('/'))
-    const pick = names.find(n => n.toLowerCase().endsWith('.glb')) || names[0]
-    if (!pick) throw new Error('产物 zip 中没有模型文件')
+    // 产物可能是直接 GLB（Hitem3D）或 zip 包（Seed3D），按 magic bytes 自动识别
+    let glb
+    if (buf.subarray(0, 4).toString('latin1') === 'glTF') {
+      glb = buf
+    } else if (buf.subarray(0, 2).toString('latin1') === 'PK') {
+      const entries = unzipSync(buf)
+      const names = Object.keys(entries).filter(n => !n.endsWith('/'))
+      const pick = names.find(n => n.toLowerCase().endsWith('.glb')) || names[0]
+      if (!pick) throw new Error('产物 zip 中没有模型文件')
+      glb = Buffer.from(entries[pick])
+      console.log('[ark] zip 解包:', pick, `${glb.length} bytes`)
+    } else {
+      throw new Error(`无法识别的产物格式 (magic: ${buf.subarray(0, 4).toString('hex')})`)
+    }
 
     await mkdir(CACHE_DIR, { recursive: true })
-    await writeFile(cached, entries[pick])
-    console.log('[ark] 解包完成:', pick, `${entries[pick].length} bytes`)
+    await writeFile(cached, glb)
+    console.log('[ark] 产物就绪:', `${glb.length} bytes`)
 
     res.setHeader('Content-Type', 'model/gltf-binary')
     res.setHeader('Cache-Control', 'public, max-age=3600')
-    res.end(Buffer.from(entries[pick]))
+    res.end(glb)
   } catch (err) {
     console.error('[ark] GET /model 失败:', err.message)
     res.status(500).json({ error: { code: 'model_fetch_failed', message: err.message } })
