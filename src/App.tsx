@@ -14,6 +14,9 @@ import AIGenerationPanel from './components/AIGenerationPanel'
 import LabelEditorPanel from './components/LabelEditorPanel'
 import MaterialEditorPanel from './components/MaterialEditorPanel'
 import PhotographyPanel from './components/photography/PhotographyPanel'
+import WebGLFallback from './components/WebGLFallback'
+import ErrorBanner from './components/ErrorBanner'
+import { detectWebGL, type WebGLCheck } from './lib/webgl'
 import type {
   ReferenceImage,
   LightingConfig,
@@ -39,38 +42,55 @@ import { cn } from './lib/utils'
 
 // ==================== Viewer3D 崩溃保护边界 ====================
 
-interface ViewerGuardState { hasError: boolean; errorMessage?: string }
+interface ViewerGuardState { hasError: boolean; errorMessage?: string; retries: number }
+
+const MAX_GUARD_RETRIES = 3
+
+/** 将常见渲染错误翻译为中文提示 */
+function translateRenderError(message: string): string {
+  if (/WebGL context/i.test(message)) {
+    return '无法创建 WebGL 上下文 — 可能已禁用硬件加速或显存不足，请在浏览器设置中开启硬件加速后重试'
+  }
+  if (/context lost|webgl context restor/i.test(message)) {
+    return '3D 渲染上下文已丢失 — 显卡资源被系统回收，点击重试可恢复'
+  }
+  return `3D 渲染异常（${message.slice(0, 60)}）`
+}
+
 class ViewerGuard extends Component<{ children: ReactNode }, ViewerGuardState> {
-  state: ViewerGuardState = { hasError: false }
-  static getDerivedStateFromError(error: Error): ViewerGuardState {
+  state: ViewerGuardState = { hasError: false, retries: 0 }
+  static getDerivedStateFromError(error: Error): Partial<ViewerGuardState> {
     console.error('[ViewerGuard] 3D 查看器崩溃:', error?.message || error)
-    return { hasError: true, errorMessage: error?.message || '3D 渲染错误' }
+    return { hasError: true, errorMessage: translateRenderError(error?.message || '未知渲染错误') }
   }
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('[ViewerGuard] 详细错误:', error, info)
   }
   render() {
     if (this.state.hasError) {
+      const exhausted = this.state.retries >= MAX_GUARD_RETRIES
       return (
-        <div className="flex-1 p-4 flex flex-col min-w-0">
-          <div className="flex-1 glass-panel border-gradient relative overflow-hidden min-h-0 flex items-center justify-center">
-            <div className="text-center">
-              <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-                <svg className="w-8 h-8 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
-                </svg>
-              </div>
-              <p className="text-sm font-medium text-ink-900 mb-1">3D 渲染模块出错</p>
-              <p className="text-xs text-ink-500 mb-4 max-w-xs">
-                {this.state.errorMessage?.slice(0, 80) || '请刷新页面重试'}
-              </p>
-              <button
-                onClick={() => this.setState({ hasError: false })}
-                className="px-4 py-2 text-sm rounded-lg bg-accent-blue text-white hover:bg-accent-blue/90 transition-colors"
-              >
-                重试
-              </button>
+        <div className="absolute inset-0 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="max-w-md w-full glass-card p-6 my-auto text-center">
+            <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center">
+              <svg className="w-7 h-7 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
+              </svg>
             </div>
+            <p className="text-sm font-semibold text-ink-900 mb-1">3D 渲染中断</p>
+            <p className="text-xs text-ink-500 mb-5 max-w-sm mx-auto leading-relaxed">
+              {this.state.errorMessage || '请刷新页面重试'}
+            </p>
+            <button
+              onClick={() => !exhausted && this.setState(prev => ({ hasError: false, retries: prev.retries + 1 }))}
+              disabled={exhausted}
+              className="px-4 py-2 text-sm rounded-lg bg-accent-blue text-white hover:bg-accent-blue/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {exhausted ? '重试次数已用完，请刷新页面' : `重试（${this.state.retries}/${MAX_GUARD_RETRIES}）`}
+            </button>
+            {exhausted && (
+              <p className="text-[11px] text-ink-400 mt-3">若多次重试仍失败，请刷新页面或更换浏览器。</p>
+            )}
           </div>
         </div>
       )
@@ -134,7 +154,17 @@ export default function App() {
   const [activeNav, setActiveNav] = useState<NavItem>('model-lib')
   const [panelOpen, setPanelOpen] = useState(false)
 
+  // WebGL 预检：不支持时显示中文引导卡片，而非崩溃循环
+  const [webglCheck, setWebglCheck] = useState<WebGLCheck>(() => detectWebGL())
+
+  // 移动端面板标签页
+  const [mobileTab, setMobileTab] = useState<'upload' | 'ai' | 'label' | 'material' | 'light' | 'render'>('upload')
+
   const viewerRef = useRef<Viewer3DHandle>(null)
+
+  const handleWebglRetry = useCallback(() => {
+    setWebglCheck(detectWebGL(true))
+  }, [])
 
   // -------- AI Provider（Phase 2）--------
   const aiServiceInfo = useMemo(() => createAIServiceFromEnv(), [])
@@ -227,22 +257,13 @@ export default function App() {
 
     } catch (err: any) {
       console.error('[App] 生成失败：', err)
+      // 错误持久保留，由 ErrorBanner 呈现，直到用户关闭 / 重试 / 开始新任务
       setAiState({
         isGenerating: false,
         progress: 0,
         step: 'error',
         error: err?.message || '生成失败'
       })
-
-      // 3 秒后自动清除错误状态
-      window.setTimeout(() => {
-        setAiState(prev => {
-          if (prev.step === 'error') {
-            return { ...prev, step: 'idle', error: undefined }
-          }
-          return prev
-        })
-      }, 4000)
     }
   }, [referenceImages, aiState.isGenerating, aiService, generateMode])
 
@@ -275,45 +296,61 @@ export default function App() {
 
       <Header activeNav={activeNav} onNavChange={(nav) => { setActiveNav(nav); setPanelOpen(true) }} />
 
-      {/* 新布局：左大屏 3D + 右侧堆叠面板 */}
-      <div className="flex-1 flex overflow-hidden relative z-10">
-        {/* ═══ 左：3D 模型预览（主要区域） ═══ */}
+      {/* 布局：大屏左 3D + 右面板；小屏上下堆叠 + 面板标签页 */}
+      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden relative z-10">
+        {/* ═══ 3D 模型预览（主要区域） ═══ */}
         <motion.main
           initial={{ scale: 0.98, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ duration: 0.5, delay: 0.15 }}
-          className="flex-1 p-4 flex flex-col min-w-0"
+          className="flex flex-col min-w-0 p-3 lg:p-4 h-[46vh] shrink-0 lg:h-auto lg:flex-1"
         >
           <div className="flex-1 glass-panel border-gradient relative overflow-hidden min-h-0">
-            <ViewerGuard>
-              <Viewer3D
-                ref={viewerRef}
-                lighting={lighting}
-                studioLightSystem={studioLightSystem}
-                onStudioLightSystemChange={setStudioLightSystem}
-                cameraView={cameraView}
-                onCameraViewChange={setCameraView}
-                autoRotate={autoRotate}
-                onAutoRotateChange={setAutoRotate}
-                productRenderState={productRenderState}
-                onProductRenderStateChange={setProductRenderState}
-                isGenerating={aiState.isGenerating}
-                aiStep={aiState.step}
-                generatedModel={generatedModel}
-                backgroundStyle={renderConfig.background}
-                modelStand={modelStand}
-                photographyMode={photographyMode}
-                onPhotographyModeChange={setPhotographyMode}
-              />
-            </ViewerGuard>
+            {webglCheck.supported ? (
+              <ViewerGuard>
+                <Viewer3D
+                  ref={viewerRef}
+                  lighting={lighting}
+                  studioLightSystem={studioLightSystem}
+                  onStudioLightSystemChange={setStudioLightSystem}
+                  cameraView={cameraView}
+                  onCameraViewChange={setCameraView}
+                  autoRotate={autoRotate}
+                  onAutoRotateChange={setAutoRotate}
+                  productRenderState={productRenderState}
+                  onProductRenderStateChange={setProductRenderState}
+                  isGenerating={aiState.isGenerating}
+                  aiStep={aiState.step}
+                  generatedModel={generatedModel}
+                  backgroundStyle={renderConfig.background}
+                  modelStand={modelStand}
+                  photographyMode={photographyMode}
+                  onPhotographyModeChange={setPhotographyMode}
+                />
+              </ViewerGuard>
+            ) : (
+              <WebGLFallback check={webglCheck} onRetry={handleWebglRetry} />
+            )}
           </div>
+
+          {/* 持久错误条：生成失败后常驻，直到关闭 / 重试 / 新任务 */}
+          <AnimatePresence>
+            {aiState.step === 'error' && aiState.error && (
+              <ErrorBanner
+                message={aiState.error}
+                detail={`后端：${AI_PROVIDERS.find(p => p.name === activeProvider)?.label || '未知'} · 模式：${ARK_GENERATE_MODES[generateMode].label}（${ARK_GENERATE_MODES[generateMode].params.resolution}/${(ARK_GENERATE_MODES[generateMode].params.face / 10000).toFixed(0)}万面） · 参考图：${referenceImages.length} 张 · ${new Date().toLocaleString()}`}
+                onRetry={handleGenerate3D}
+                onDismiss={() => setAiState(prev => ({ ...prev, step: 'idle', error: undefined }))}
+              />
+            )}
+          </AnimatePresence>
 
           {/* 底栏：状态 + 生成按钮 */}
           <motion.div
             initial={{ y: 20, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             transition={{ duration: 0.4, delay: 0.3 }}
-            className="mt-4 flex items-center justify-between gap-4 px-2"
+            className="mt-3 lg:mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-2"
           >
             <div className="text-sm text-ink-500 flex flex-wrap items-center gap-x-4 gap-y-1">
               <span>
@@ -384,55 +421,96 @@ export default function App() {
           </motion.div>
         </motion.main>
 
-        {/* ═══ 右：堆叠面板（上传 → AI 生成 → 标签 → 材质 → 灯光 → 渲染） ═══ */}
+        {/* ═══ 面板区：桌面纵向堆叠；移动端标签页切换 ═══ */}
         <motion.aside
           initial={{ x: 20, opacity: 0 }}
           animate={{ x: 0, opacity: 1 }}
           transition={{ duration: 0.4, delay: 0.1 }}
-          className="w-[360px] flex-shrink-0 p-4 pl-0 overflow-y-auto flex flex-col gap-4"
+          className="w-full lg:w-[360px] flex-1 lg:flex-none shrink-0 lg:shrink-0 p-3 lg:p-4 lg:pl-0 overflow-y-auto flex flex-col gap-3 lg:gap-4"
         >
+          {/* 移动端标签栏 */}
+          <div className="lg:hidden flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1 shrink-0">
+            {([
+              ['upload', '上传'],
+              ['ai', 'AI 生成'],
+              ['label', '标签'],
+              ['material', '材质'],
+              ['light', '灯光/展台'],
+              ['render', '渲染导出'],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                onClick={() => setMobileTab(id)}
+                className={cn(
+                  'px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors',
+                  mobileTab === id
+                    ? 'bg-accent-blue text-white shadow-sm'
+                    : 'bg-surface-100 text-ink-600 border border-black/[0.04]'
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           {photographyMode.enabled && (
-            <PhotographyPanel state={photographyMode} onChange={setPhotographyMode} />
+            <div className={cn('lg:block', mobileTab === 'render' ? 'block' : 'hidden')}>
+              <PhotographyPanel state={photographyMode} onChange={setPhotographyMode} />
+            </div>
           )}
-          <UploadPanel
-            referenceImages={referenceImages}
-            onAddReferenceImage={handleAddReferenceImage}
-            onRemoveReferenceImage={handleRemoveReferenceImage}
-            onAutoDetectShape={handleAutoDetectShape}
-            autoDetectedShape={modelShape}
-            onShapeChange={setModelShape}
-            onAIAnalysisResult={handleAIAnalysisResult}
-            aiAnalysisResult={aiAnalysisResult}
-            productName={productName}
-            onProductNameChange={setProductName}
-          />
-          <AIGenerationPanel
-            mode={generateMode}
-            onModeChange={setGenerateMode}
-            disabled={aiState.isGenerating}
-          />
-          <LabelEditorPanel
-            state={productRenderState}
-            onChange={setProductRenderState}
-            disabled={!generatedModel}
-          />
-          <MaterialEditorPanel
-            state={productRenderState}
-            onChange={setProductRenderState}
-          />
-          <LightingPanel
-            lighting={lighting}
-            onLightingChange={setLighting}
-            studioLightSystem={studioLightSystem}
-            onStudioLightSystemChange={setStudioLightSystem}
-          />
-          <ModelStandPanel value={modelStand} onChange={setModelStand} />
-          <RenderExportPanel config={renderConfig} onChange={setRenderConfig} onRender={handleRender} />
+          <div className={cn('lg:block', mobileTab === 'upload' ? 'block' : 'hidden')}>
+            <UploadPanel
+              referenceImages={referenceImages}
+              onAddReferenceImage={handleAddReferenceImage}
+              onRemoveReferenceImage={handleRemoveReferenceImage}
+              onAutoDetectShape={handleAutoDetectShape}
+              autoDetectedShape={modelShape}
+              onShapeChange={setModelShape}
+              onAIAnalysisResult={handleAIAnalysisResult}
+              aiAnalysisResult={aiAnalysisResult}
+              productName={productName}
+              onProductNameChange={setProductName}
+            />
+          </div>
+          <div className={cn('lg:block', mobileTab === 'ai' ? 'block' : 'hidden')}>
+            <AIGenerationPanel
+              mode={generateMode}
+              onModeChange={setGenerateMode}
+              disabled={aiState.isGenerating}
+            />
+          </div>
+          <div className={cn('lg:block', mobileTab === 'label' ? 'block' : 'hidden')}>
+            <LabelEditorPanel
+              state={productRenderState}
+              onChange={setProductRenderState}
+              disabled={!generatedModel}
+            />
+          </div>
+          <div className={cn('lg:block', mobileTab === 'material' ? 'block' : 'hidden')}>
+            <MaterialEditorPanel
+              state={productRenderState}
+              onChange={setProductRenderState}
+            />
+          </div>
+          <div className={cn('lg:block', mobileTab === 'light' ? 'block' : 'hidden')}>
+            <LightingPanel
+              lighting={lighting}
+              onLightingChange={setLighting}
+              studioLightSystem={studioLightSystem}
+              onStudioLightSystemChange={setStudioLightSystem}
+            />
+            <div className="mt-3 lg:mt-0">
+              <ModelStandPanel value={modelStand} onChange={setModelStand} />
+            </div>
+          </div>
+          <div className={cn('lg:block', mobileTab === 'render' ? 'block' : 'hidden')}>
+            <RenderExportPanel config={renderConfig} onChange={setRenderConfig} onRender={handleRender} />
+          </div>
         </motion.aside>
       </div>
 
       <AnimatePresence>
-        {(aiState.isGenerating || aiState.step === 'error') && (
+        {aiState.isGenerating && (
           <ProgressOverlay progress={aiState.progress} step={aiState.step} />
         )}
       </AnimatePresence>

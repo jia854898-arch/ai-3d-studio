@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { motion } from 'framer-motion'
-import { Box, History, Heart, Download, Sparkles, Layers } from 'lucide-react'
+import { motion, AnimatePresence } from 'framer-motion'
+import { Box, History, Heart, Download, Sparkles, Layers, Menu, X } from 'lucide-react'
 import { cn } from '../lib/utils'
 
 interface Props {
@@ -18,12 +18,19 @@ const NAV_ITEMS: Array<{ id: NavItem; label: string; icon: React.ReactNode; shor
 ]
 
 export default function Header({ activeNav, onNavChange }: Props) {
+  const [menuOpen, setMenuOpen] = useState(false)
+
+  const pickNav = (nav: NavItem) => {
+    onNavChange(nav)
+    setMenuOpen(false)
+  }
+
   return (
     <motion.header
       initial={{ y: -20, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
       transition={{ duration: 0.4 }}
-      className="h-14 flex-shrink-0 flex items-center justify-between px-5 border-b border-black/[0.06] bg-white/80 backdrop-blur-2xl relative z-20"
+      className="h-14 flex-shrink-0 flex items-center justify-between px-4 md:px-5 border-b border-black/[0.06] bg-white/80 backdrop-blur-2xl relative z-20"
     >
       {/* Logo + 标题 */}
       <div className="flex items-center gap-3">
@@ -41,12 +48,12 @@ export default function Header({ activeNav, onNavChange }: Props) {
         </div>
       </div>
 
-      {/* 中心导航 */}
-      <nav className="flex items-center gap-1">
+      {/* 中心导航（桌面） */}
+      <nav className="hidden md:flex items-center gap-1">
         {NAV_ITEMS.map(item => (
           <button
             key={item.id}
-            onClick={() => onNavChange(item.id)}
+            onClick={() => pickNav(item.id)}
             className={cn(
               'btn-ghost gap-2 px-3 py-1.5',
               activeNav === item.id && 'active'
@@ -63,8 +70,8 @@ export default function Header({ activeNav, onNavChange }: Props) {
         ))}
       </nav>
 
-      {/* 右侧状态 */}
-      <div className="flex items-center gap-4">
+      {/* 右侧状态（桌面） */}
+      <div className="hidden md:flex items-center gap-4">
         <div className="flex items-center gap-2">
           <span className="w-1.5 h-1.5 rounded-full bg-accent-green animate-pulse shadow-[0_0_6px_rgba(52,211,153,0.5)]" />
           <span className="text-[10px] text-ink-500 font-mono">SYSTEM READY</span>
@@ -74,6 +81,44 @@ export default function Header({ activeNav, onNavChange }: Props) {
           <span className="text-[10px] font-mono tracking-wider">v1.0 LIGHT</span>
         </div>
       </div>
+
+      {/* 汉堡菜单（移动端） */}
+      <button
+        onClick={() => setMenuOpen(v => !v)}
+        aria-label={menuOpen ? '关闭菜单' : '打开菜单'}
+        aria-expanded={menuOpen}
+        className="md:hidden p-2 rounded-lg text-ink-700 hover:bg-surface-100 transition-colors"
+      >
+        {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+      </button>
+
+      <AnimatePresence>
+        {menuOpen && (
+          <motion.nav
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2 }}
+            className="md:hidden absolute left-0 right-0 top-full border-b border-black/[0.06] bg-white/95 backdrop-blur-2xl shadow-lg py-2 px-3 flex flex-col gap-1"
+          >
+            {NAV_ITEMS.map(item => (
+              <button
+                key={item.id}
+                onClick={() => pickNav(item.id)}
+                className={cn(
+                  'flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
+                  activeNav === item.id
+                    ? 'bg-accent-blue/10 text-accent-blue'
+                    : 'text-ink-700 hover:bg-surface-100'
+                )}
+              >
+                {item.icon}
+                {item.label}
+              </button>
+            ))}
+          </motion.nav>
+        )}
+      </AnimatePresence>
     </motion.header>
   )
 }
