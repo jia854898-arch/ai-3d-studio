@@ -19,6 +19,7 @@
     "@react-three/drei": "^9.92.7",
     "@react-three/fiber": "^8.15.12",
     "@types/three": "^0.160.0",
+    "adm-zip": "^0.5.18",
     "clsx": "^2.1.0",
     "concurrently": "^8.2.2",
     "cors": "^2.8.5",

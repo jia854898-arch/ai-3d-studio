@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useRef, Component, type ErrorInfo, type ReactNode } from 'react'
+import { useState, useCallback, useEffect, useMemo, useRef, Component, type ErrorInfo, type ReactNode } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import Header from './components/Header'
 import type { NavItem } from './components/Header'
@@ -32,7 +32,7 @@ import type {
   PhotographyModeState,
 } from './types/app'
 import { LIGHT_PRESETS, AI_PROVIDERS, getDefaultStudioLightSystem, TRIPO_GENERATE_MODES, DEFAULT_TRIPO_GENERATE_MODE, getDefaultProductRenderState, getDefaultPhotographyModeState } from './types/app'
-import { createAIServiceFromEnv } from './services/aiService'
+import { detectAIService } from './services/aiService'
 import { analyzeProductImage } from './services/ai3dService'
 import type { ImageAnalysisResult } from './services/ai3dService'
 import { cn } from './lib/utils'
@@ -137,9 +137,13 @@ export default function App() {
   const viewerRef = useRef<Viewer3DHandle>(null)
 
   // -------- AI Provider（Phase 2）--------
-  const aiServiceInfo = useMemo(() => createAIServiceFromEnv(), [])
-  const activeProvider: AIProviderName = aiServiceInfo.provider
-  const aiService: AIServiceProvider = aiServiceInfo.service
+  // 启动时探测后端已配置的 provider（优先 Hitem3D/火山方舟，回退 Tripo）
+  const [aiServiceInfo, setAiServiceInfo] = useState<{ provider: AIProviderName; service: AIServiceProvider } | null>(null)
+  useEffect(() => {
+    detectAIService().then(setAiServiceInfo)
+  }, [])
+  const activeProvider: AIProviderName | undefined = aiServiceInfo?.provider
+  const aiService: AIServiceProvider | undefined = aiServiceInfo?.service
 
   const handleAddReferenceImage = useCallback((image: ReferenceImage) => {
     setReferenceImages(prev => [...prev, image])
@@ -171,7 +175,7 @@ export default function App() {
    * 3) 返回 GLB 模型地址给 Viewer 加载
    */
   const handleGenerate3D = useCallback(async () => {
-    if (referenceImages.length === 0 || aiState.isGenerating) return
+    if (!aiService || referenceImages.length === 0 || aiState.isGenerating) return
 
     console.log('[App] ========== start generate ==========')
     console.log('[App] 参考图片:', referenceImages[0])

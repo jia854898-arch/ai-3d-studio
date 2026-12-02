@@ -88,7 +88,7 @@ export interface GeneratedModel {
   /** 任务ID（方便轮询和日志排查） */
   taskId?: string
   /** 使用的 Provider 名称 */
-  provider: 'tripo' | 'meshy' | 'stable3d' | 'openai' | 'demo'
+  provider: 'tripo' | 'meshy' | 'stable3d' | 'openai' | 'demo' | 'ark'
   /** 创建时间 */
   createdAt: number
   /** 标签贴图 URL（可选，Phase 4 做 UV 贴合时再用） */
@@ -162,7 +162,7 @@ export const DEFAULT_TRIPO_GENERATE_MODE: TripoGenerateMode = 'hd-geometry'
 // ==================== AI 服务接口 ====================
 
 export interface AIServiceProvider {
-  name: 'tripo' | 'meshy' | 'stable3d' | 'openai'
+  name: 'tripo' | 'meshy' | 'stable3d' | 'openai' | 'ark'
 
   /**
    * 根据参考图片生成 3D 模型
@@ -876,7 +876,8 @@ export const MODEL_STAND_OPTIONS: ModelStandOption[] = [
 /** Phase 2 支持的 AI Provider 列表 */
 export const AI_PROVIDERS = [
   { name: 'tripo' as const, label: 'Tripo AI',    website: 'https://platform.tripo3d.com' },
-  { name: 'meshy' as const, label: 'Meshy AI',  website: 'https://www.meshy.ai/dashboard/api-key-management' }
+  { name: 'meshy' as const, label: 'Meshy AI',  website: 'https://www.meshy.ai/dashboard/api-key-management' },
+  { name: 'ark' as const, label: 'Hitem3D (火山方舟)', website: 'https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement' }
 ]
 
 export type AIProviderName = (typeof AI_PROVIDERS)[number]['name']

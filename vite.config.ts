@@ -10,7 +10,11 @@ export default defineConfig({
       '/api/tripo': {
         target: 'http://localhost:3001',
         changeOrigin: true,
-      }
+      },
+      '/api/ark': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
     }
   }
 })

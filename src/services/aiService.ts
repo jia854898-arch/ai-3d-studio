@@ -32,6 +32,7 @@ const POLL_INTERVAL_MS = 2500
 
 // 后端代理地址（Vite 开发服务器会代理到 Express 后端）
 const TRIPO_PROXY = '/api/tripo'
+const ARK_PROXY = '/api/ark'
 
 // P1 快速预览模式额外参数
 const P1_FAST_DEFAULTS = {
@@ -195,7 +196,88 @@ function getTripoErrorMessage(code: number, response: any): string {
 }
 
 // ---------------------------------------------------------------------------
-// 2) Meshy AI 实现（TODO: 后端代理待实现）
+// 2) Hitem3D（火山方舟）实现 — 图生 3D 异步任务
+//    参考文档：POST /api/v3/contents/generations/tasks + GET 同路径/:id
+//    产物为 zip 包（--ff 2 时内含 .glb），由后端 /api/ark/model 解包流式返回
+// ---------------------------------------------------------------------------
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolveP, rejectP) => {
+    const reader = new FileReader()
+    reader.onload = () => resolveP(reader.result as string)
+    reader.onerror = () => rejectP(new Error('读取图片文件失败'))
+    reader.readAsDataURL(file)
+  })
+}
+
+export class ArkHitemProvider implements AIServiceProvider {
+  readonly name = 'ark' as const
+
+  async generateModelFromImages(
+    images: ReferenceImage[],
+    onProgress?: (progress: number, step: PipelineStep) => void,
+    options: { mode?: TripoGenerateMode } = {}
+  ): Promise<{ modelUrl: string; format: 'glb'; taskId?: string }> {
+    if (images.length === 0) throw new Error('Hitem3D: 需要至少 1 张参考图片')
+
+    const mode = options.mode ?? DEFAULT_TRIPO_GENERATE_MODE
+
+    // Step 1: 图片转 base64 data URL（方舟以 URL 形式接收图片）
+    onProgress?.(0.05, 'uploading')
+    const imageDataUrl = await fileToDataUrl(images[0].file)
+
+    // Step 2: 创建方舟 3D 生成任务
+    onProgress?.(0.15, 'generating')
+    const createRes = await fetch(`${ARK_PROXY}/task`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageDataUrl, mode }),
+    })
+    const createJson = await createRes.json()
+    if (!createRes.ok || !createJson.id) {
+      const msg = createJson?.error?.message || createJson?.message || JSON.stringify(createJson)
+      throw new Error(`Hitem3D 创建任务失败 [${createRes.status}]: ${msg}`)
+    }
+    const taskId: string = createJson.id
+    console.log(`[ArkAI] 任务已创建: ${taskId}`)
+
+    // Step 3: 轮询任务状态（方舟无进度字段，按耗时模拟 0.2→0.8 的爬升）
+    const startedAt = Date.now()
+    while (true) {
+      if (Date.now() - startedAt > DEFAULT_TIMEOUT_MS) {
+        throw new Error('Hitem3D 任务超时（10 分钟）')
+      }
+      await new Promise(r => setTimeout(r, POLL_INTERVAL_MS))
+
+      const pollRes = await fetch(`${ARK_PROXY}/task/${taskId}`)
+      const pollJson = await pollRes.json()
+      const status: string = pollJson.status
+
+      if (status === 'failed' || status === 'cancelled') {
+        const msg = pollJson?.error?.message || status
+        throw new Error(`Hitem3D 任务失败: ${msg}`)
+      }
+
+      const elapsedMin = (Date.now() - startedAt) / 60000
+      const simulated = 0.2 + 0.6 * (1 - Math.exp(-elapsedMin / 2))
+      onProgress?.(simulated, 'generating')
+
+      if (status === 'succeeded') {
+        const fileUrl = pollJson?.content?.file_url
+        if (!fileUrl) throw new Error('Hitem3D 任务成功但未返回 file_url')
+        console.log(`[ArkAI] 模型生成成功: ${fileUrl}`)
+        onProgress?.(0.85, 'loading')
+        // 产物是 zip，由后端解包提取 GLB（同时规避 CDN CORS）
+        const proxyUrl = `${ARK_PROXY}/model?url=${encodeURIComponent(fileUrl)}`
+        onProgress?.(1, 'success')
+        return { modelUrl: proxyUrl, format: 'glb', taskId }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3) Meshy AI 实现（TODO: 后端代理待实现）
 // ---------------------------------------------------------------------------
 
 export class MeshyAIProvider implements AIServiceProvider {
@@ -215,22 +297,35 @@ export class MeshyAIProvider implements AIServiceProvider {
 // ---------------------------------------------------------------------------
 
 export function createAIService(
-  provider: 'tripo' | 'meshy'
+  provider: 'tripo' | 'meshy' | 'ark'
 ): AIServiceProvider {
   switch (provider) {
     case 'tripo':
       return new TripoAIProvider()
     case 'meshy':
       return new MeshyAIProvider()
+    case 'ark':
+      return new ArkHitemProvider()
   }
 }
 
 /**
- * 从环境变量读取并创建默认 Service
- *   - 默认使用 Tripo AI
- *   - API Key 由后端代理管理，前端不再持有
+ * 探测后端已配置的 AI provider
+ *   - 优先使用火山方舟 Hitem3D（/api/ark/health 且 hasApiKey）
+ *   - 否则回退 Tripo
+ *   API Key 由后端代理管理，前端不再持有
  */
-export function createAIServiceFromEnv(): { provider: 'tripo'; service: AIServiceProvider } {
+export async function detectAIService(): Promise<{ provider: 'tripo' | 'ark'; service: AIServiceProvider }> {
+  try {
+    const res = await fetch(`${ARK_PROXY}/health`)
+    const data = await res.json()
+    if (data.hasApiKey) {
+      console.info(`[aiService] 使用火山方舟 Hitem3D 后端代理 (模型: ${data.model})`)
+      return { provider: 'ark', service: new ArkHitemProvider() }
+    }
+  } catch {
+    // 后端不可用或未实现 Ark 时回退 Tripo
+  }
   console.info('[aiService] 使用 Tripo AI 后端代理 (H3.1 / P1 双模式)')
   return { provider: 'tripo', service: new TripoAIProvider() }
 }
