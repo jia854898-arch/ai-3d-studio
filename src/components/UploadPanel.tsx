@@ -13,6 +13,7 @@ interface Props {
   onRemoveReferenceImage: (id: string) => void
   onAutoDetectShape?: (shape: ModelShape, evidence: { width: number; height: number }) => void
   autoDetectedShape?: ModelShape | null
+  onShapeChange?: (shape: ModelShape) => void
   onAIAnalysisResult?: (result: ImageAnalysisResult) => void
   aiAnalysisResult?: ImageAnalysisResult | null
   /** 用户输入的产品名称 */
@@ -29,6 +30,7 @@ export default function UploadPanel({
   onRemoveReferenceImage,
   onAutoDetectShape,
   autoDetectedShape,
+  onShapeChange,
   onAIAnalysisResult,
   aiAnalysisResult,
   productName,
@@ -96,7 +98,7 @@ export default function UploadPanel({
 
         if (!firstDetected && size.width > 0 && size.height > 0) {
           firstDetected = {
-            shape: detectModelShapeFromImage(size.width, size.height),
+            shape: detectModelShapeFromImage(size.width, size.height, { productName }),
             width: size.width,
             height: size.height,
           }
@@ -336,11 +338,35 @@ export default function UploadPanel({
                       <span className="px-1.5 py-0.5 rounded-md bg-surface-100 text-ink-500 text-[10px] border border-black/[0.06]">带瓶盖</span>
                     )}
                     <span className="px-1.5 py-0.5 rounded-md bg-surface-100 text-ink-500 text-[10px] border border-black/[0.06]">
-                      {aiAnalysisResult.structure.packagingRatio}
-                    </span>
+                    {aiAnalysisResult.structure.packagingRatio}
+                  </span>
+                </div>
+
+                {/* 手动修正形状 */}
+                <div className="mt-3 pt-3 border-t border-black/[0.04]">
+                  <p className="text-[10px] font-medium text-ink-500 mb-2 flex items-center gap-1">
+                    <Wand2 className="w-3 h-3" />
+                    识别有误？手动修正
+                  </p>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(Object.keys(MODEL_SHAPE_META) as ModelShape[]).map(shape => (
+                      <button
+                        key={shape}
+                        onClick={() => onShapeChange?.(shape)}
+                        className={cn(
+                          'px-1.5 py-1.5 rounded-lg text-[10px] font-medium transition-all border',
+                          autoDetectedShape === shape
+                            ? 'bg-accent-blue/10 text-accent-blue border-accent-blue/30'
+                            : 'bg-surface-100 text-ink-600 border-black/[0.04] hover:bg-surface-200'
+                        )}
+                      >
+                        {MODEL_SHAPE_META[shape].label}
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>
+            </div>
             </motion.div>
           )}
         </AnimatePresence>

@@ -13,6 +13,7 @@ import ModelStandPanel from './components/ModelStandPanel'
 import AIGenerationPanel from './components/AIGenerationPanel'
 import LabelEditorPanel from './components/LabelEditorPanel'
 import MaterialEditorPanel from './components/MaterialEditorPanel'
+import PhotographyPanel from './components/photography/PhotographyPanel'
 import type {
   ReferenceImage,
   LightingConfig,
@@ -28,8 +29,9 @@ import type {
   StudioLightSystem,
   TripoGenerateMode,
   ProductRenderState,
+  PhotographyModeState,
 } from './types/app'
-import { LIGHT_PRESETS, AI_PROVIDERS, getDefaultStudioLightSystem, TRIPO_GENERATE_MODES, DEFAULT_TRIPO_GENERATE_MODE, getDefaultProductRenderState } from './types/app'
+import { LIGHT_PRESETS, AI_PROVIDERS, getDefaultStudioLightSystem, TRIPO_GENERATE_MODES, DEFAULT_TRIPO_GENERATE_MODE, getDefaultProductRenderState, getDefaultPhotographyModeState } from './types/app'
 import { createAIServiceFromEnv } from './services/aiService'
 import { analyzeProductImage } from './services/ai3dService'
 import type { ImageAnalysisResult } from './services/ai3dService'
@@ -111,6 +113,9 @@ export default function App() {
 
   // 模型展台
   const [modelStand, setModelStand] = useState<ModelStandType>('white-cube')
+
+  // 商品摄影模式状态
+  const [photographyMode, setPhotographyMode] = useState<PhotographyModeState>(getDefaultPhotographyModeState)
 
   // Tripo 生成模式：高清商品模式 / 快速预览模式
   const [tripoGenerateMode, setTripoGenerateMode] = useState<TripoGenerateMode>(DEFAULT_TRIPO_GENERATE_MODE)
@@ -297,6 +302,8 @@ export default function App() {
                 generatedModel={generatedModel}
                 backgroundStyle={renderConfig.background}
                 modelStand={modelStand}
+                photographyMode={photographyMode}
+                onPhotographyModeChange={setPhotographyMode}
               />
             </ViewerGuard>
           </div>
@@ -384,12 +391,16 @@ export default function App() {
           transition={{ duration: 0.4, delay: 0.1 }}
           className="w-[360px] flex-shrink-0 p-4 pl-0 overflow-y-auto flex flex-col gap-4"
         >
+          {photographyMode.enabled && (
+            <PhotographyPanel state={photographyMode} onChange={setPhotographyMode} />
+          )}
           <UploadPanel
             referenceImages={referenceImages}
             onAddReferenceImage={handleAddReferenceImage}
             onRemoveReferenceImage={handleRemoveReferenceImage}
             onAutoDetectShape={handleAutoDetectShape}
             autoDetectedShape={modelShape}
+            onShapeChange={setModelShape}
             onAIAnalysisResult={handleAIAnalysisResult}
             aiAnalysisResult={aiAnalysisResult}
             productName={productName}
