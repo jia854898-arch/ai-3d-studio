@@ -27,11 +27,11 @@ import type {
   PipelineStep,
   ModelStandType,
   StudioLightSystem,
-  TripoGenerateMode,
+  GenerateMode,
   ProductRenderState,
   PhotographyModeState,
 } from './types/app'
-import { LIGHT_PRESETS, AI_PROVIDERS, getDefaultStudioLightSystem, TRIPO_GENERATE_MODES, DEFAULT_TRIPO_GENERATE_MODE, getDefaultProductRenderState, getDefaultPhotographyModeState } from './types/app'
+import { LIGHT_PRESETS, AI_PROVIDERS, getDefaultStudioLightSystem, ARK_GENERATE_MODES, DEFAULT_GENERATE_MODE, getDefaultProductRenderState, getDefaultPhotographyModeState } from './types/app'
 import { createAIServiceFromEnv } from './services/aiService'
 import { analyzeProductImage } from './services/ai3dService'
 import type { ImageAnalysisResult } from './services/ai3dService'
@@ -117,8 +117,8 @@ export default function App() {
   // 商品摄影模式状态
   const [photographyMode, setPhotographyMode] = useState<PhotographyModeState>(getDefaultPhotographyModeState)
 
-  // Tripo 生成模式：高清商品模式 / 快速预览模式
-  const [tripoGenerateMode, setTripoGenerateMode] = useState<TripoGenerateMode>(DEFAULT_TRIPO_GENERATE_MODE)
+  // 方舟 Seed3D 生成模式：高清模型 / 快速预览
+  const [generateMode, setGenerateMode] = useState<GenerateMode>(DEFAULT_GENERATE_MODE)
 
   // AI 生成流水线状态
   const [aiState, setAiState] = useState<AIGenerateState>({
@@ -198,9 +198,9 @@ export default function App() {
       let taskId: string | undefined
 
       // 真实 AI 生成（Tripo / Meshy）
-      console.log(`[App] 使用 ${aiService.name.toUpperCase()} [${TRIPO_GENERATE_MODES[tripoGenerateMode].label}] 生成模型...`)
+      console.log(`[App] 使用 ${aiService.name.toUpperCase()} [${ARK_GENERATE_MODES[generateMode].label}] 生成模型...`)
       progressCb(0.25, 'generating')
-      const res = await aiService.generateModelFromImages(referenceImages, progressCb, { mode: tripoGenerateMode })
+      const res = await aiService.generateModelFromImages(referenceImages, progressCb, { mode: generateMode })
       modelUrl = res.modelUrl
       providerName = aiService.name as GeneratedModel['provider']
       taskId = res.taskId
@@ -244,7 +244,7 @@ export default function App() {
         })
       }, 4000)
     }
-  }, [referenceImages, aiState.isGenerating, aiService, tripoGenerateMode])
+  }, [referenceImages, aiState.isGenerating, aiService, generateMode])
 
   const handleRender = useCallback(() => {
     const dataUrl = viewerRef.current?.captureImage(
@@ -379,7 +379,7 @@ export default function App() {
               <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M14 10l-2 1m0 0l-2-1m2 1v2.5M20 7l-2 1m2-1l-2-1m2 1v2.5M14 4l-2-1-2 1M4 7l2-1M4 7l2 1M4 7v2.5M12 21l-2-1m2 1l2-1m-2 1v-2.5M6 18l-2-1v-2.5M18 18l2-1v-2.5" />
               </svg>
-              {aiState.isGenerating ? '生成中...' : '生成 3D 白模'}
+              {aiState.isGenerating ? '生成中...' : '生成 3D 模型'}
             </button>
           </motion.div>
         </motion.main>
@@ -407,8 +407,8 @@ export default function App() {
             onProductNameChange={setProductName}
           />
           <AIGenerationPanel
-            mode={tripoGenerateMode}
-            onModeChange={setTripoGenerateMode}
+            mode={generateMode}
+            onModeChange={setGenerateMode}
             disabled={aiState.isGenerating}
           />
           <LabelEditorPanel

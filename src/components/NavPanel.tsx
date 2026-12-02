@@ -24,11 +24,11 @@ const MODEL_LIBRARY = [
 // ==================== 历史记录 ====================
 
 const HISTORY_ITEMS = [
-  { id: 'h1', name: '化妆品瓶 · 精华液', date: '2026-08-03 14:22', provider: 'Tripo AI', status: 'success', duration: '12s' },
+  { id: 'h1', name: '化妆品瓶 · 精华液', date: '2026-08-03 14:22', provider: '方舟 Seed3D', status: 'success', duration: '12s' },
   { id: 'h2', name: '保健品药瓶', date: '2026-08-03 10:15', provider: 'Mock', status: 'success', duration: '8s' },
   { id: 'h3', name: '香水瓶 · 50ml', date: '2026-08-02 16:48', provider: 'Meshy AI', status: 'error', duration: '—' },
   { id: 'h4', name: '食品包装袋', date: '2026-08-02 09:30', provider: 'Mock', status: 'success', duration: '6s' },
-  { id: 'h5', name: '护肤品罐', date: '2026-08-01 15:12', provider: 'Tripo AI', status: 'success', duration: '15s' },
+  { id: 'h5', name: '护肤品罐', date: '2026-08-01 15:12', provider: '方舟 Seed3D', status: 'success', duration: '15s' },
 ]
 
 // ==================== 收藏 ====================

@@ -78,7 +78,7 @@ export interface AIGenerateState {
 
 /**
  * AI 生成的 3D 模型元数据
- * - Phase 2: modelUrl 直接来自 Tripo / Meshy 返回的临时下载链接
+ * - Phase 2: modelUrl 直接来自方舟 / Meshy 返回的临时下载链接
  */
 export interface GeneratedModel {
   /** GLB / GLTF / OBJ 资源地址 */
@@ -88,7 +88,7 @@ export interface GeneratedModel {
   /** 任务ID（方便轮询和日志排查） */
   taskId?: string
   /** 使用的 Provider 名称 */
-  provider: 'tripo' | 'meshy' | 'stable3d' | 'openai' | 'demo'
+  provider: 'ark' | 'meshy' | 'stable3d' | 'openai' | 'demo'
   /** 创建时间 */
   createdAt: number
   /** 标签贴图 URL（可选，Phase 4 做 UV 贴合时再用） */
@@ -107,73 +107,65 @@ export interface AppState {
   generatedModel: GeneratedModel | null
 }
 
-// ==================== Tripo 生成模式（仅 Geometry 白模） ====================
+// ==================== 方舟 Seed3D 生成模式 ====================
 
-export type TripoGenerateMode = 'hd-geometry' | 'fast-geometry'
+export type GenerateMode = 'hd' | 'fast'
 
-export interface TripoModelConfig {
-  /** Tripo API 模型版本标识 */
+export interface ArkModelConfig {
+  /** 方舟模型 ID */
   model: string
   /** UI 显示名称 */
   label: string
   /** 适用场景说明 */
   description: string
-  /** 该模式默认 API 参数 — 白模只关注 geometry 质量 */
+  /** 该模式 API 参数 */
   params: {
-    /** 是否生成纹理 — 白模工作流固定 false */
-    texture: false
-    /** 是否生成 PBR 贴图 — 白模工作流固定 false */
-    pbr: false
-    /** 几何质量：H3.1 用 detailed，P1 用 standard */
-    geometry_quality: 'standard' | 'detailed'
+    /** 多边形细分等级：high 100万面 / medium 50万面 / low 10万面 */
+    subdivision_level: 'high' | 'medium' | 'low'
+    /** 输出文件格式 */
+    file_format: 'glb'
+    /** 是否带纹理与 PBR 材质（Seed3D 固定开启） */
+    textured: true
   }
 }
 
-/** Tripo 图片转 3D 双模式配置 — 仅输出 Geometry 白模
- *  - hd-geometry:   v3.1 系列，高质量商品白模
- *  - fast-geometry: P1 系列，快速预览白模
+/** 火山方舟 Seed3D 图生 3D 双模式配置
+ *  - hd:   medium 细分（50万面），带纹理与 PBR，用于最终渲染交付
+ *  - fast: low 细分（10万面），快速确认构图与位置
  */
-export const TRIPO_GENERATE_MODES: Record<TripoGenerateMode, TripoModelConfig> = {
-  'hd-geometry': {
-    model: 'v3.1-20260211',
-    label: '高清白模',
-    description: '高质量商品白模，用于最终贴图与渲染',
-    params: {
-      texture: false,
-      pbr: false,
-      geometry_quality: 'detailed',
-    },
+export const ARK_GENERATE_MODES: Record<GenerateMode, ArkModelConfig> = {
+  hd: {
+    model: 'doubao-seed3d-2-0-260328',
+    label: '高清模型',
+    description: '50万面细分，带纹理与 PBR 材质，用于最终渲染交付',
+    params: { subdivision_level: 'medium', file_format: 'glb', textured: true },
   },
-  'fast-geometry': {
-    model: 'P1-20260311',
-    label: '快速白模',
-    description: '快速预览白模，用于构图与位置确认',
-    params: {
-      texture: false,
-      pbr: false,
-      geometry_quality: 'standard',
-    },
+  fast: {
+    model: 'doubao-seed3d-2-0-260328',
+    label: '快速预览',
+    description: '10万面细分，快速确认构图与位置',
+    params: { subdivision_level: 'low', file_format: 'glb', textured: true },
   },
 }
 
-/** 默认使用高清白模模式 */
-export const DEFAULT_TRIPO_GENERATE_MODE: TripoGenerateMode = 'hd-geometry'
+/** 默认使用高清模式 */
+export const DEFAULT_GENERATE_MODE: GenerateMode = 'hd'
 
 // ==================== AI 服务接口 ====================
 
 export interface AIServiceProvider {
-  name: 'tripo' | 'meshy' | 'stable3d' | 'openai'
+  name: 'ark' | 'meshy' | 'stable3d' | 'openai'
 
   /**
    * 根据参考图片生成 3D 模型
-   * Tripo / Meshy 都是「创建任务 → 轮询 → 拿到 model_url」的异步模式
+   * 方舟 Seed3D / Meshy 都是「创建任务 → 轮询 → 拿到产物 URL」的异步模式
    *
-   * @param options.mode - Tripo 专用：'hd' 高清商品模式 或 'fast' 快速预览模式
+   * @param options.mode - 'hd' 高清模型 或 'fast' 快速预览
    */
   generateModelFromImages(
     images: ReferenceImage[],
     onProgress?: (progress: number, step: PipelineStep) => void,
-    options?: { mode?: TripoGenerateMode }
+    options?: { mode?: GenerateMode }
   ): Promise<{
     modelUrl: string
     format: 'glb' | 'gltf' | 'obj'
@@ -875,7 +867,7 @@ export const MODEL_STAND_OPTIONS: ModelStandOption[] = [
 
 /** Phase 2 支持的 AI Provider 列表 */
 export const AI_PROVIDERS = [
-  { name: 'tripo' as const, label: 'Tripo AI',    website: 'https://platform.tripo3d.com' },
+  { name: 'ark' as const, label: '火山方舟 Seed3D', website: 'https://console.volcengine.com/ark' },
   { name: 'meshy' as const, label: 'Meshy AI',  website: 'https://www.meshy.ai/dashboard/api-key-management' }
 ]
 

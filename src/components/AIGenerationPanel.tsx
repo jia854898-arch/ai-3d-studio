@@ -1,17 +1,17 @@
 import { motion } from 'framer-motion'
 import { Sparkles, Settings2, Box, Zap } from 'lucide-react'
-import type { TripoGenerateMode } from '../types/app'
-import { TRIPO_GENERATE_MODES, DEFAULT_TRIPO_GENERATE_MODE } from '../types/app'
+import type { GenerateMode } from '../types/app'
+import { ARK_GENERATE_MODES, DEFAULT_GENERATE_MODE } from '../types/app'
 import { cn } from '../lib/utils'
 
 interface AIGenerationPanelProps {
-  mode: TripoGenerateMode
-  onModeChange: (mode: TripoGenerateMode) => void
+  mode: GenerateMode
+  onModeChange: (mode: GenerateMode) => void
   disabled?: boolean
 }
 
 export default function AIGenerationPanel({ mode, onModeChange, disabled = false }: AIGenerationPanelProps) {
-  const config = TRIPO_GENERATE_MODES[mode]
+  const config = ARK_GENERATE_MODES[mode]
 
   return (
     <motion.div
@@ -25,15 +25,15 @@ export default function AIGenerationPanel({ mode, onModeChange, disabled = false
           <Sparkles className="w-4 h-4 text-accent-cyan" />
         </div>
         <div>
-          <h3 className="text-sm font-semibold text-ink-900">AI 白模生成</h3>
-          <p className="text-[11px] text-ink-500 mt-0.5">Geometry Only</p>
+          <h3 className="text-sm font-semibold text-ink-900">AI 3D 生成</h3>
+          <p className="text-[11px] text-ink-500 mt-0.5">火山方舟 Seed3D · 图生 3D</p>
         </div>
       </div>
 
       {/* 模式切换 */}
       <div className="flex p-1 rounded-xl bg-surface-100 border border-black/[0.04] mb-4">
-        {(Object.keys(TRIPO_GENERATE_MODES) as TripoGenerateMode[]).map((m) => {
-          const cfg = TRIPO_GENERATE_MODES[m]
+        {(Object.keys(ARK_GENERATE_MODES) as GenerateMode[]).map((m) => {
+          const cfg = ARK_GENERATE_MODES[m]
           const active = mode === m
           return (
             <button
@@ -46,7 +46,7 @@ export default function AIGenerationPanel({ mode, onModeChange, disabled = false
                 active ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500 hover:text-ink-700'
               )}
             >
-              {m === DEFAULT_TRIPO_GENERATE_MODE ? (
+              {m === DEFAULT_GENERATE_MODE ? (
                 <Box className="w-3.5 h-3.5" />
               ) : (
                 <Zap className="w-3.5 h-3.5" />
@@ -61,16 +61,16 @@ export default function AIGenerationPanel({ mode, onModeChange, disabled = false
       <div className="space-y-2">
         <div className="flex items-center gap-2 text-[11px] text-ink-500">
           <Settings2 className="w-3.5 h-3.5" />
-          <span>当前参数（只生成白模）</span>
+          <span>当前参数</span>
         </div>
         <div className="grid grid-cols-2 gap-2">
           <ParamItem label="模型" value={config.model} />
-          <ParamItem label="纹理" value={config.params.texture ? '开启' : '关闭'} />
-          <ParamItem label="PBR" value={config.params.pbr ? '开启' : '关闭'} />
           <ParamItem
-            label="几何质量"
-            value={config.params.geometry_quality === 'detailed' ? '精细' : '标准'}
+            label="细分等级"
+            value={config.params.subdivision_level === 'medium' ? '中（50万面）' : '低（10万面）'}
           />
+          <ParamItem label="输出格式" value={config.params.file_format.toUpperCase()} />
+          <ParamItem label="纹理/PBR" value={config.params.textured ? '开启' : '关闭'} />
         </div>
       </div>
     </motion.div>

@@ -5,7 +5,7 @@
  *
  * 当前阶段：
  *   - analyzeProductImage: 仅根据图片宽高比推断产品结构，不猜产品名称
- *   - 真实 3D 生成由 aiService.ts 中的 TripoAIProvider 调用后端代理完成
+ *   - 真实 3D 生成由 aiService.ts 中的 ArkAIProvider 调用后端代理完成
  *   - 产品名称由用户在 UI 中手动输入，确保准确
  */
 import type { ReferenceImage } from '../types/app'

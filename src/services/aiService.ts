@@ -1,196 +1,148 @@
 /**
  * ============================================================
- * AI Service Provider — 通过后端代理调用 Tripo V3 API
+ * AI Service Provider — 通过后端代理调用火山方舟 Seed3D API
  * ============================================================
  *
  * 安全架构：
  *   - API Key 存储在服务端环境变量中，不暴露给前端
- *   - 前端通过 Vite 代理 → Express 后端 → Tripo V3 API
- *   - 未配置 Key 或 API 调用失败时直接报错，不再 fallback 到 Demo
+ *   - 前端 → Express 后端代理 → 方舟 Seed3D 任务 API
+ *   - API 调用失败时直接报错，不做静默 fallback
  *
- * 调用流程（V3 image-to-model，仅 Geometry 白模）：
- *   1. POST /api/tripo/upload   → 上传图片获取 file_token
- *   2. POST /api/tripo/task     → JSON 创建 image-to-model 任务（texture=false, pbr=false）
- *   3. GET  /api/tripo/task/:id → 轮询任务状态获取 model_url
+ * 调用流程（Seed3D 图生 3D，异步任务）：
+ *   1. POST /api/ark/task       → 提交 base64 图片创建任务，返回任务 id
+ *   2. GET  /api/ark/task/:id   → 轮询任务状态（queued/running/succeeded/failed）
+ *   3. GET  /api/ark/model      → 后端下载产物 zip 并解出 GLB 返回
  *
- * 生成模式：
- *   - hd-geometry:   v3.1-20260211，geometry_quality=detailed
- *                    高质量商品白模，用于贴图与渲染
- *   - fast-geometry: P1-20260311，geometry_quality=standard
- *                    快速预览白模
+ * 模式：
+ *   - hd:   subdivision medium（50万面），带纹理与 PBR，用于最终交付
+ *   - fast: subdivision low（10万面），快速确认构图与位置
  *
  * 使用方式：
- *   1. 在 .env 中设置 TRIPO_API_KEY=你的key
+ *   1. 在 .env 中设置 ARK_API_KEY=你的key
  *   2. 启动：npm run dev:all  (同时启动前后端)
  */
 
-import type { AIServiceProvider, ReferenceImage, PipelineStep, TripoGenerateMode } from '../types/app'
-import { progressToStep, TRIPO_GENERATE_MODES, DEFAULT_TRIPO_GENERATE_MODE } from '../types/app'
+import type { AIServiceProvider, ReferenceImage, PipelineStep, GenerateMode } from '../types/app'
+import { progressToStep, ARK_GENERATE_MODES, DEFAULT_GENERATE_MODE } from '../types/app'
 
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000
-const POLL_INTERVAL_MS = 2500
+const POLL_INTERVAL_MS = 3000
 
-// 后端代理地址（Vite 开发服务器会代理到 Express 后端）
-const TRIPO_PROXY = '/api/tripo'
-
-// P1 快速预览模式额外参数
-const P1_FAST_DEFAULTS = {
-  face_limit: 5000,
-  enable_image_autofix: true,
-}
+// 后端代理地址（开发模式由 Vite 代理，生产模式同源）
+const ARK_PROXY = '/api/ark'
 
 // ---------------------------------------------------------------------------
-// 1) Tripo AI 实现 — 通过后端代理（V3 H3.1 / P1 双模式）
-//    参考文档：https://developers.tripo3d.com/docs/generation-image-to-model
+// 1) 方舟 Seed3D 实现 — 通过后端代理（hd / fast 双模式）
+//    参考文档：https://docs.volcengine.com/docs/ark/3d-generation
 // ---------------------------------------------------------------------------
 
-export class TripoAIProvider implements AIServiceProvider {
-  readonly name = 'tripo' as const
+export class ArkAIProvider implements AIServiceProvider {
+  readonly name = 'ark' as const
 
   async generateModelFromImages(
     images: ReferenceImage[],
     onProgress?: (progress: number, step: PipelineStep) => void,
-    options: { mode?: TripoGenerateMode } = {}
+    options: { mode?: GenerateMode } = {}
   ): Promise<{ modelUrl: string; format: 'glb'; taskId?: string }> {
-    if (images.length === 0) throw new Error('Tripo: 需要至少 1 张参考图片')
+    if (images.length === 0) throw new Error('方舟 Seed3D: 需要至少 1 张参考图片')
 
-    const mode = options.mode ?? DEFAULT_TRIPO_GENERATE_MODE
-    const modeConfig = TRIPO_GENERATE_MODES[mode]
+    const mode = options.mode ?? DEFAULT_GENERATE_MODE
+    const modeConfig = ARK_GENERATE_MODES[mode]
 
     try {
       onProgress?.(0.05, 'analyzing')
 
-      // Step 1: 上传图片到 Tripo，获取 file_token
-      const uploadForm = new FormData()
-      uploadForm.append('file', images[0].file, images[0].name)
+      // Step 1: 图片转 base64 data URI（方舟直接接收，无需单独上传接口）
+      const dataUrl = await fileToDataUrl(images[0].file)
+      onProgress?.(0.15, 'uploading')
 
-      console.log(`[TripoAI] 上传图片到 Tripo (模式: ${modeConfig.label})...`)
-      const uploadRes = await fetch(`${TRIPO_PROXY}/upload`, {
-        method: 'POST',
-        body: uploadForm,
-      })
-
-      if (!uploadRes.ok) {
-        const errText = await uploadRes.text()
-        throw new Error(`Tripo 文件上传失败 [${uploadRes.status}]: ${errText}`)
-      }
-
-      const uploadJson = await uploadRes.json()
-      if (uploadJson.code !== 0) {
-        // 明确处理 Tripo 错误码，让用户看到真实原因
-        const errorMsg = getTripoErrorMessage(uploadJson.code, uploadJson)
-        console.error(`[TripoAI] 文件上传失败: ${errorMsg}`)
-        throw new Error(errorMsg)
-      }
-
-      const fileToken = uploadJson.data.file_token
-      console.log(`[TripoAI] 文件上传成功: ${fileToken}`)
-      onProgress?.(0.15, 'generating')
-
-      // Step 2: 创建 image-to-model 任务（JSON 格式）
-      // 白模工作流：关闭 texture 与 pbr，只请求 geometry
-      // H3.1 使用 model + texture=false + pbr=false + geometry_quality
-      // P1   使用 model + texture=false + pbr=false + face_limit + enable_image_autofix
-      const basePayload = {
-        input: fileToken,
-        model: modeConfig.model,
-        texture: modeConfig.params.texture,
-        pbr: modeConfig.params.pbr,
-      }
-
-      const taskPayload = mode === 'fast-geometry'
-        ? {
-            ...basePayload,
-            face_limit: P1_FAST_DEFAULTS.face_limit,
-            enable_image_autofix: P1_FAST_DEFAULTS.enable_image_autofix,
-          }
-        : {
-            ...basePayload,
-            geometry_quality: modeConfig.params.geometry_quality,
-          }
-
-      console.log(`[TripoAI] 创建 ${modeConfig.model} 任务...`, taskPayload)
-      const createRes = await fetch(`${TRIPO_PROXY}/task`, {
+      // Step 2: 创建图生 3D 任务
+      console.log(`[Ark3D] 创建任务 (模式: ${modeConfig.label}, ${modeConfig.params.subdivision_level})...`)
+      const createRes = await fetch(`${ARK_PROXY}/task`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(taskPayload),
+        body: JSON.stringify({
+          image_base64: dataUrl,
+          subdivision_level: modeConfig.params.subdivision_level,
+          file_format: modeConfig.params.file_format,
+        }),
       })
 
+      const createJson = await createRes.json().catch(() => ({}))
       if (!createRes.ok) {
-        const errText = await createRes.text()
-        throw new Error(`Tripo 创建任务失败 [${createRes.status}]: ${errText}`)
+        throw new Error(getArkErrorMessage(createRes.status, createJson))
       }
 
-      const createJson = await createRes.json()
-      if (createJson.code !== 0) {
-        throw new Error(`Tripo 创建任务失败 code=${createJson.code}: ${JSON.stringify(createJson)}`)
-      }
-
-      const taskId = createJson.data.task_id
-      console.log(`[TripoAI] 任务已创建: ${taskId}`)
+      const taskId: string = createJson.id
+      if (!taskId) throw new Error(`方舟未返回任务 ID: ${JSON.stringify(createJson).slice(0, 200)}`)
+      console.log(`[Ark3D] 任务已创建: ${taskId}`)
       onProgress?.(0.25, 'generating')
 
-      // Step 3: 轮询任务状态
+      // Step 3: 轮询任务状态（方舟不返回百分比，按耗时渐进）
       const startedAt = Date.now()
-      let lastSeenProgress = 0.25
 
       while (true) {
         if (Date.now() - startedAt > DEFAULT_TIMEOUT_MS) {
-          throw new Error('Tripo 任务超时（10 分钟）')
-        }
-
-        const pollRes = await fetch(`${TRIPO_PROXY}/task/${taskId}`, {
-          method: 'GET',
-        })
-        const pollJson = await pollRes.json()
-        const task = pollJson.data
-
-        if (task.status === 'failed' || task.status === 'cancel') {
-          throw new Error(`Tripo 任务失败: ${task.error_message || task.status}`)
-        }
-
-        const tripoPct = task.progress != null ? task.progress / 100 : lastSeenProgress
-        const localProgress = 0.25 + tripoPct * 0.6
-        lastSeenProgress = localProgress
-        onProgress?.(localProgress, progressToStep(localProgress))
-
-        if (task.status === 'success' && task.output?.model_url) {
-          onProgress?.(0.85, 'loading')
-          const url = task.output.model_url
-          console.log(`[TripoAI] 模型生成成功: ${url}`)
-          // 通过后端代理下载模型，避免浏览器直接访问 tripo-data CDN 的 CORS 限制
-          const proxyUrl = `${TRIPO_PROXY}/model?url=${encodeURIComponent(url)}`
-          console.log(`[TripoAI] 使用代理地址加载: ${proxyUrl}`)
-          onProgress?.(1, 'success')
-          return {
-            modelUrl: proxyUrl,
-            format: 'glb',
-            taskId
-          }
+          throw new Error('方舟 Seed3D 任务超时（10 分钟），请稍后在历史记录中查看结果')
         }
 
         await new Promise(r => setTimeout(r, POLL_INTERVAL_MS))
+
+        const pollRes = await fetch(`${ARK_PROXY}/task/${taskId}`)
+        const task = await pollRes.json()
+
+        if (task.status === 'failed' || task.status === 'cancelled') {
+          const detail = task.error?.message || task.error?.code || task.status
+          throw new Error(`方舟任务${task.status === 'failed' ? '失败' : '被取消'}: ${detail}`)
+        }
+
+        // queued/running：按已等待时间映射 0.25 → 0.85（约 5 分钟收敛）
+        const elapsedRatio = Math.min((Date.now() - startedAt) / (5 * 60 * 1000), 1)
+        const localProgress = 0.25 + elapsedRatio * 0.6
+        onProgress?.(localProgress, progressToStep(localProgress))
+
+        if (task.status === 'succeeded' && task.content?.file_url) {
+          onProgress?.(0.85, 'loading')
+          console.log(`[Ark3D] 任务成功，产物: ${String(task.content.file_url).slice(0, 80)}...`)
+          // 产物是 zip（内含 glb），由后端解包后经代理地址返回
+          const proxyUrl = `${ARK_PROXY}/model?url=${encodeURIComponent(task.content.file_url)}`
+          onProgress?.(1, 'success')
+          return { modelUrl: proxyUrl, format: 'glb', taskId }
+        }
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      console.error(`[TripoAI] API 调用失败: ${message}`)
-      // 真实 API 失败直接抛出，不再 fallback 到 Demo
+      console.error(`[Ark3D] API 调用失败: ${message}`)
       throw err
     }
   }
 }
 
+/** File → data:image/<fmt>;base64,... */
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result)
+      else reject(new Error('图片读取失败'))
+    }
+    reader.onerror = () => reject(new Error('图片读取失败'))
+    reader.readAsDataURL(file)
+  })
+}
+
 /**
- * 将 Tripo API 错误码翻译为中文提示
+ * 将方舟 HTTP 错误翻译为中文提示
  */
-function getTripoErrorMessage(code: number, response: any): string {
-  const message = response?.message || response?.suggestion || ''
-  switch (code) {
-    case -1: return '服务器未配置 API Key，请在 .env.local 中设置 TRIPO_API_KEY'
-    case 2:  return `API Key 无效 — ${message || '请检查 Key 是否正确，或前往 platform.tripo3d.com 重新创建'}`
-    case 403: return `权限不足 — ${message || 'API Key 没有访问该资源的权限'}`
-    case 429: return `请求过于频繁 — ${message || '请稍后再试'}`
-    default: return `Tripo API 错误 (code=${code}): ${message || JSON.stringify(response)}`
+function getArkErrorMessage(status: number, body: any): string {
+  const message = body?.error?.message || body?.message || ''
+  switch (status) {
+    case 400: return `图片不符合要求 — ${message || '需为 jpeg/png/webp/bmp/tiff/gif，宽高 300-6000px，宽高比 0.4-2.5，小于 30MB'}`
+    case 401: case 403: return `API Key 无效或无权限 — ${message || '请检查 ARK_API_KEY，或前往 console.volcengine.com/ark 重新创建'}`
+    case 404: return `模型未开通或 Model ID 不存在 — ${message || '请先在火山方舟开通 doubao-seed3d 模型服务'}`
+    case 429: return `请求过于频繁或超出配额 — ${message || '请稍后再试'}`
+    case 500: return `方舟服务错误 — ${message || '请稍后重试'}`
+    default: return `方舟 API 错误 [HTTP ${status}]: ${message || JSON.stringify(body).slice(0, 200)}`
   }
 }
 
@@ -204,9 +156,9 @@ export class MeshyAIProvider implements AIServiceProvider {
   async generateModelFromImages(
     _images: ReferenceImage[],
     _onProgress?: (progress: number, step: PipelineStep) => void,
-    _options?: { mode?: TripoGenerateMode }
+    _options?: { mode?: GenerateMode }
   ): Promise<{ modelUrl: string; format: 'glb'; taskId?: string }> {
-    throw new Error('Meshy AI 后端代理尚未实现，请先使用 Tripo AI')
+    throw new Error('Meshy AI 后端代理尚未实现，请先使用火山方舟 Seed3D')
   }
 }
 
@@ -215,22 +167,22 @@ export class MeshyAIProvider implements AIServiceProvider {
 // ---------------------------------------------------------------------------
 
 export function createAIService(
-  provider: 'tripo' | 'meshy'
+  provider: 'ark' | 'meshy'
 ): AIServiceProvider {
   switch (provider) {
-    case 'tripo':
-      return new TripoAIProvider()
+    case 'ark':
+      return new ArkAIProvider()
     case 'meshy':
       return new MeshyAIProvider()
   }
 }
 
 /**
- * 从环境变量读取并创建默认 Service
- *   - 默认使用 Tripo AI
- *   - API Key 由后端代理管理，前端不再持有
+ * 创建默认 Service
+ *   - 默认使用火山方舟 Seed3D
+ *   - API Key 由后端代理管理，前端不持有
  */
-export function createAIServiceFromEnv(): { provider: 'tripo'; service: AIServiceProvider } {
-  console.info('[aiService] 使用 Tripo AI 后端代理 (H3.1 / P1 双模式)')
-  return { provider: 'tripo', service: new TripoAIProvider() }
+export function createAIServiceFromEnv(): { provider: 'ark'; service: AIServiceProvider } {
+  console.info('[aiService] 使用火山方舟 Seed3D 后端代理 (hd / fast 双模式)')
+  return { provider: 'ark', service: new ArkAIProvider() }
 }
