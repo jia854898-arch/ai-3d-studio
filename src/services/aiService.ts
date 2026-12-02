@@ -25,8 +25,10 @@
 import type { AIServiceProvider, ReferenceImage, PipelineStep, GenerateMode } from '../types/app'
 import { progressToStep, ARK_GENERATE_MODES, DEFAULT_GENERATE_MODE } from '../types/app'
 
-const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000
+const DEFAULT_TIMEOUT_MS = 20 * 60 * 1000
 const POLL_INTERVAL_MS = 3000
+/** Hitem3D 实测约 10-18 分钟，进度按 12 分钟收敛 */
+const PROGRESS_RAMP_MS = 12 * 60 * 1000
 
 // 后端代理地址（开发模式由 Vite 代理，生产模式同源）
 const ARK_PROXY = '/api/ark'
@@ -52,26 +54,40 @@ export class ArkAIProvider implements AIServiceProvider {
     try {
       onProgress?.(0.05, 'analyzing')
 
-      // Step 1: 图片转 base64 data URI（方舟直接接收，无需单独上传接口）
-      const dataUrl = await fileToDataUrl(images[0].file)
+      // Step 1: 图片压缩并转 base64 data URI（serverless 请求窗口有限，需控制体积）
+      const dataUrl = await fileToCompressedDataUrl(images[0].file)
       onProgress?.(0.15, 'uploading')
 
-      // Step 2: 创建图生 3D 任务
+      // Step 2: 创建图生 3D 任务（网络错误自动重试 1 次，兜住 FaaS 冷启动/回收竞态）
       console.log(`[Ark3D] 创建任务 (模式: ${modeConfig.label}, ${modeConfig.params.resolution}/${modeConfig.params.face}面)...`)
-      const createRes = await fetch(`${ARK_PROXY}/task`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          image_base64: dataUrl,
-          resolution: modeConfig.params.resolution,
-          face: modeConfig.params.face,
-          request_type: modeConfig.params.request_type,
-        }),
+      const taskPayload = JSON.stringify({
+        image_base64: dataUrl,
+        resolution: modeConfig.params.resolution,
+        face: modeConfig.params.face,
+        request_type: modeConfig.params.request_type,
       })
 
-      const createJson = await createRes.json().catch(() => ({}))
-      if (!createRes.ok) {
-        throw new Error(getArkErrorMessage(createRes.status, createJson))
+      let createRes: Response | null = null
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          createRes = await fetch(`${ARK_PROXY}/task`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: taskPayload,
+          })
+          break
+        } catch (netErr) {
+          if (attempt === 2) {
+            throw new Error('无法连接后端服务（实例可能正在启动），请重试。若多次失败请稍后再试')
+          }
+          console.warn('[Ark3D] 创建任务网络错误，3 秒后重试…', netErr)
+          await new Promise(r => setTimeout(r, 3000))
+        }
+      }
+
+      const createJson = await createRes!.json().catch(() => ({}))
+      if (!createRes!.ok) {
+        throw new Error(getArkErrorMessage(createRes!.status, createJson))
       }
 
       const taskId: string = createJson.id
@@ -84,7 +100,7 @@ export class ArkAIProvider implements AIServiceProvider {
 
       while (true) {
         if (Date.now() - startedAt > DEFAULT_TIMEOUT_MS) {
-          throw new Error('Hitem3D 任务超时（10 分钟），请稍后在历史记录中查看结果')
+          throw new Error('Hitem3D 任务超时（20 分钟），请稍后在历史记录中查看结果')
         }
 
         await new Promise(r => setTimeout(r, POLL_INTERVAL_MS))
@@ -97,8 +113,8 @@ export class ArkAIProvider implements AIServiceProvider {
           throw new Error(`方舟任务${task.status === 'failed' ? '失败' : '被取消'}: ${detail}`)
         }
 
-        // queued/running：按已等待时间映射 0.25 → 0.85（约 5 分钟收敛）
-        const elapsedRatio = Math.min((Date.now() - startedAt) / (5 * 60 * 1000), 1)
+        // queued/running：按已等待时间映射 0.25 → 0.85（约 12 分钟收敛）
+        const elapsedRatio = Math.min((Date.now() - startedAt) / PROGRESS_RAMP_MS, 1)
         const localProgress = 0.25 + elapsedRatio * 0.6
         onProgress?.(localProgress, progressToStep(localProgress))
 
@@ -130,6 +146,47 @@ function fileToDataUrl(file: File): Promise<string> {
     reader.onerror = () => reject(new Error('图片读取失败'))
     reader.readAsDataURL(file)
   })
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('图片解码失败'))
+    img.src = src
+  })
+}
+
+/**
+ * 压缩图片为 base64 data URI：
+ * 长边 > 2048px 或原图 base64 > 1.5MB 时，经 canvas 缩放并输出 JPEG(0.85)（白底合成透明区域）。
+ * 目的：大幅缩小 POST 体积，适配 serverless 请求窗口与 Hitem3D 约束（<10MB、<4096²）。
+ */
+async function fileToCompressedDataUrl(file: File): Promise<string> {
+  const original = await fileToDataUrl(file)
+  try {
+    const MAX_SIDE = 2048
+    const img = await loadImage(original)
+    const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight))
+
+    if (scale === 1 && original.length <= 1.5 * 1024 * 1024) {
+      return original // 已足够小，保留原图质量
+    }
+
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(img.naturalWidth * scale)
+    canvas.height = Math.round(img.naturalHeight * scale)
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return original
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    const compressed = canvas.toDataURL('image/jpeg', 0.85)
+    console.log(`[Ark3D] 图片压缩: ${(original.length / 1024 / 1024).toFixed(2)}MB → ${(compressed.length / 1024 / 1024).toFixed(2)}MB (${canvas.width}x${canvas.height})`)
+    return compressed
+  } catch {
+    return original
+  }
 }
 
 /**

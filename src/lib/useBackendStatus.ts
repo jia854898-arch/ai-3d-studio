@@ -17,9 +17,9 @@ const STATUS_LABELS: Record<BackendStatus, string> = {
 
 /**
  * 轮询后端 /api/ark/health，返回真实服务状态。
- * 默认每 30 秒检测一次。
+ * 默认每 10 秒检测一次（小于 FaaS 约 20 秒的空闲回收窗口，兼作实例保活）。
  */
-export function useBackendStatus(intervalMs = 30000): BackendStatusInfo {
+export function useBackendStatus(intervalMs = 10000): BackendStatusInfo {
   const [status, setStatus] = useState<BackendStatus>('checking')
 
   useEffect(() => {
