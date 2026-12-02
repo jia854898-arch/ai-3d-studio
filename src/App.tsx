@@ -117,7 +117,7 @@ export default function App() {
   // 商品摄影模式状态
   const [photographyMode, setPhotographyMode] = useState<PhotographyModeState>(getDefaultPhotographyModeState)
 
-  // 方舟 Seed3D 生成模式：高清模型 / 快速预览
+  // Hitem3D 生成模式：高清模型 / 快速预览
   const [generateMode, setGenerateMode] = useState<GenerateMode>(DEFAULT_GENERATE_MODE)
 
   // AI 生成流水线状态

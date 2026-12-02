@@ -1,22 +1,23 @@
 /**
  * AI 3D Model Studio — 后端 API 代理服务器
  * ============================================================
- * 透明代理火山方舟（Volcengine Ark）Seed3D 图生 3D API，
+ * 透明代理火山方舟（Volcengine Ark）Hitem3D-2.0 图生 3D API，
  * 避免 API Key 暴露在前端。
  *
  * 启动：node server/index.js
  * 端口：默认 3001（可通过 PORT 环境变量修改）
  *
  * 接口：
- *   POST /api/ark/task        → 创建 Seed3D 图生 3D 任务（JSON，图片为 base64 data URI）
+ *   POST /api/ark/task        → 创建 Hitem3D 图生 3D 任务（JSON，图片为 base64 data URI）
  *   GET  /api/ark/task/:id    → 查询任务状态（queued/running/succeeded/failed/cancelled）
  *   GET  /api/ark/model?url=..→ 下载任务产物 zip、解出 .glb 并流式返回（解决 CORS）
  *   GET  /api/ark/health      → 健康检查
  *
- * 模型与参数（doubao-seed3d-2-0-260328）：
- *   - subdivision_level: high(100万面) / medium(50万面) / low(10万面)
- *   - file_format: glb（默认）/ obj / usd / usdz
- *   - 产物为 zip 包，内含与 file_format 一致的文件，24 小时后清理
+ * 模型与参数（hitem3d-2-0-251223，数美万物）：
+ *   - resolution: 1536 / 1536pro
+ *   - face: 100000-2000000（推荐 2000000）
+ *   - request_type: 1 纯几何 / 3 几何+纹理
+ *   - file_format: glb（--ff 2）；产物为 zip 包，24 小时后清理
  */
 
 import express from 'express'
@@ -38,7 +39,7 @@ dotenv.config({ path: resolve(__dirname, '..', '.env') })
 const PORT = process.env.PORT || 3001
 const ARK_API_KEY = process.env.ARK_API_KEY || process.env.TRIPO_API_KEY || ''
 const ARK_BASE = 'https://ark.cn-beijing.volces.com/api/v3'
-const ARK_MODEL = 'doubao-seed3d-2-0-260328'
+const ARK_MODEL = 'hitem3d-2-0-251223'
 
 // 支持通过系统代理访问外网
 const PROXY_URL = process.env.HTTPS_PROXY || process.env.HTTP_PROXY
@@ -55,15 +56,15 @@ app.use(express.json({ limit: '1mb' }))
 app.get('/api/ark/health', (_req, res) => {
   res.json({
     status: 'ok',
-    provider: 'ark-seed3d',
+    provider: 'ark-hitem3d',
     hasApiKey: !!ARK_API_KEY
   })
 })
 
 /**
  * POST /api/ark/task
- * 创建方舟 Seed3D 图生 3D 任务
- * 请求体：{ image_base64: "data:image/png;base64,...", subdivision_level?: "high|medium|low", file_format?: "glb" }
+ * 创建 Hitem3D-2.0 图生 3D 任务
+ * 请求体：{ image_base64: "data:image/png;base64,...", resolution?: "1536|1536pro", face?: number, request_type?: 1|3 }
  */
 app.post('/api/ark/task', async (req, res) => {
   try {
@@ -71,21 +72,25 @@ app.post('/api/ark/task', async (req, res) => {
       return res.status(500).json({ error: { code: 'no_api_key', message: '服务器未配置 ARK_API_KEY' } })
     }
 
-    const { image_base64, subdivision_level, file_format } = req.body || {}
+    const { image_base64, resolution, face, request_type } = req.body || {}
     if (!image_base64 || typeof image_base64 !== 'string' || !image_base64.startsWith('data:image/')) {
       return res.status(400).json({ error: { code: 'invalid_image', message: '缺少 image_base64（data:image/... 格式）' } })
     }
 
-    const level = ['high', 'medium', 'low'].includes(subdivision_level) ? subdivision_level : 'medium'
-    const format = ['glb', 'obj', 'usd', 'usdz'].includes(file_format) ? file_format : 'glb'
+    const resLevel = resolution === '1536pro' ? '1536pro' : '1536'
+    const faceNum = Number.parseInt(face, 10)
+    const faceValue = Number.isFinite(faceNum) && faceNum >= 100000 && faceNum <= 2000000
+      ? faceNum
+      : 2000000
+    const reqType = Number(request_type) === 1 ? 1 : 3
 
-    // 方舟图片约束：base64 方式请求体 ≤ 64MB
+    // 方舟图片约束：base64 方式请求体 ≤ 64MB（Hitem3D 单图 ≤10MB，总像素 <4096²）
     if (image_base64.length > 56 * 1024 * 1024) {
       return res.status(400).json({ error: { code: 'image_too_large', message: '图片过大（base64 超过 56MB），请压缩后重试' } })
     }
 
     const content = [
-      { type: 'text', text: `--subdivisionlevel ${level} --fileformat ${format}` },
+      { type: 'text', text: `--ff 2 --request_type ${reqType} --resolution ${resLevel} --face ${faceValue}` },
       { type: 'image_url', image_url: { url: image_base64 } },
     ]
 
@@ -106,7 +111,7 @@ app.post('/api/ark/task', async (req, res) => {
     }
 
     console.log('[ark] 任务已创建:', data.id)
-    res.json({ id: data.id, model: ARK_MODEL, subdivision_level: level, file_format: format })
+    res.json({ id: data.id, model: ARK_MODEL, resolution: resLevel, face: faceValue, request_type: reqType, file_format: 'glb' })
   } catch (err) {
     console.error('[ark] POST /task 失败:', err.message)
     res.status(500).json({ error: { code: 'proxy_error', message: err.message } })
@@ -209,7 +214,7 @@ if (existsSync(resolve(STATIC_ROOT, 'index.html')) && existsSync(resolve(STATIC_
 // ---------- 启动 ----------
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`\n  火山方舟 Seed3D API 代理服务器已启动`)
+  console.log(`\n  火山方舟 Hitem3D-2.0 API 代理服务器已启动`)
   console.log(`  → http://localhost:${PORT}`)
   console.log(`  → POST /api/ark/task        (创建图生3D任务)`)
   console.log(`  → GET  /api/ark/task/:id    (查询任务状态)`)

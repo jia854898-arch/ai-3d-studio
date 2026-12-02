@@ -26,7 +26,7 @@ export default function AIGenerationPanel({ mode, onModeChange, disabled = false
         </div>
         <div>
           <h3 className="text-sm font-semibold text-ink-900">AI 3D 生成</h3>
-          <p className="text-[11px] text-ink-500 mt-0.5">火山方舟 Seed3D · 图生 3D</p>
+          <p className="text-[11px] text-ink-500 mt-0.5">Hitem3D-2.0 · 图生 3D</p>
         </div>
       </div>
 
@@ -65,12 +65,9 @@ export default function AIGenerationPanel({ mode, onModeChange, disabled = false
         </div>
         <div className="grid grid-cols-2 gap-2">
           <ParamItem label="模型" value={config.model} />
-          <ParamItem
-            label="细分等级"
-            value={config.params.subdivision_level === 'medium' ? '中（50万面）' : '低（10万面）'}
-          />
+          <ParamItem label="分辨率" value={config.params.resolution} />
+          <ParamItem label="面数" value={`${(config.params.face / 10000).toFixed(0)}万`} />
           <ParamItem label="输出格式" value={config.params.file_format.toUpperCase()} />
-          <ParamItem label="纹理/PBR" value={config.params.textured ? '开启' : '关闭'} />
         </div>
       </div>
     </motion.div>

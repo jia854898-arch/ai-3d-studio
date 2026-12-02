@@ -1,21 +1,21 @@
 /**
  * ============================================================
- * AI Service Provider — 通过后端代理调用火山方舟 Seed3D API
+ * AI Service Provider — 通过后端代理调用火山方舟 Hitem3D-2.0 API
  * ============================================================
  *
  * 安全架构：
  *   - API Key 存储在服务端环境变量中，不暴露给前端
- *   - 前端 → Express 后端代理 → 方舟 Seed3D 任务 API
+ *   - 前端 → Express 后端代理 → 方舟 Hitem3D 任务 API
  *   - API 调用失败时直接报错，不做静默 fallback
  *
- * 调用流程（Seed3D 图生 3D，异步任务）：
+ * 调用流程（Hitem3D-2.0 图生 3D，异步任务）：
  *   1. POST /api/ark/task       → 提交 base64 图片创建任务，返回任务 id
  *   2. GET  /api/ark/task/:id   → 轮询任务状态（queued/running/succeeded/failed）
  *   3. GET  /api/ark/model      → 后端下载产物 zip 并解出 GLB 返回
  *
  * 模式：
- *   - hd:   subdivision medium（50万面），带纹理与 PBR，用于最终交付
- *   - fast: subdivision low（10万面），快速确认构图与位置
+ *   - hd:   1536pro + 200万面，几何+PBR纹理直出，用于最终交付
+ *   - fast: 1536 + 20万面，快速确认构图与位置
  *
  * 使用方式：
  *   1. 在 .env 中设置 ARK_API_KEY=你的key
@@ -32,7 +32,7 @@ const POLL_INTERVAL_MS = 3000
 const ARK_PROXY = '/api/ark'
 
 // ---------------------------------------------------------------------------
-// 1) 方舟 Seed3D 实现 — 通过后端代理（hd / fast 双模式）
+// 1) 方舟 Hitem3D-2.0 实现 — 通过后端代理（hd / fast 双模式）
 //    参考文档：https://docs.volcengine.com/docs/ark/3d-generation
 // ---------------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ export class ArkAIProvider implements AIServiceProvider {
     onProgress?: (progress: number, step: PipelineStep) => void,
     options: { mode?: GenerateMode } = {}
   ): Promise<{ modelUrl: string; format: 'glb'; taskId?: string }> {
-    if (images.length === 0) throw new Error('方舟 Seed3D: 需要至少 1 张参考图片')
+    if (images.length === 0) throw new Error('Hitem3D: 需要至少 1 张参考图片')
 
     const mode = options.mode ?? DEFAULT_GENERATE_MODE
     const modeConfig = ARK_GENERATE_MODES[mode]
@@ -57,14 +57,15 @@ export class ArkAIProvider implements AIServiceProvider {
       onProgress?.(0.15, 'uploading')
 
       // Step 2: 创建图生 3D 任务
-      console.log(`[Ark3D] 创建任务 (模式: ${modeConfig.label}, ${modeConfig.params.subdivision_level})...`)
+      console.log(`[Ark3D] 创建任务 (模式: ${modeConfig.label}, ${modeConfig.params.resolution}/${modeConfig.params.face}面)...`)
       const createRes = await fetch(`${ARK_PROXY}/task`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           image_base64: dataUrl,
-          subdivision_level: modeConfig.params.subdivision_level,
-          file_format: modeConfig.params.file_format,
+          resolution: modeConfig.params.resolution,
+          face: modeConfig.params.face,
+          request_type: modeConfig.params.request_type,
         }),
       })
 
@@ -83,7 +84,7 @@ export class ArkAIProvider implements AIServiceProvider {
 
       while (true) {
         if (Date.now() - startedAt > DEFAULT_TIMEOUT_MS) {
-          throw new Error('方舟 Seed3D 任务超时（10 分钟），请稍后在历史记录中查看结果')
+          throw new Error('Hitem3D 任务超时（10 分钟），请稍后在历史记录中查看结果')
         }
 
         await new Promise(r => setTimeout(r, POLL_INTERVAL_MS))
@@ -137,9 +138,9 @@ function fileToDataUrl(file: File): Promise<string> {
 function getArkErrorMessage(status: number, body: any): string {
   const message = body?.error?.message || body?.message || ''
   switch (status) {
-    case 400: return `图片不符合要求 — ${message || '需为 jpeg/png/webp/bmp/tiff/gif，宽高 300-6000px，宽高比 0.4-2.5，小于 30MB'}`
+    case 400: return `图片不符合要求 — ${message || '需为 jpg/jpeg/png/webp，单张不超过 10MB，总像素小于 4096×4096'}`
     case 401: case 403: return `API Key 无效或无权限 — ${message || '请检查 ARK_API_KEY，或前往 console.volcengine.com/ark 重新创建'}`
-    case 404: return `模型未开通或 Model ID 不存在 — ${message || '请先在火山方舟开通 doubao-seed3d 模型服务'}`
+    case 404: return `模型未开通或 Model ID 不存在 — ${message || '请先在火山方舟开通 hitem3d-2-0-251223 模型服务'}`
     case 429: return `请求过于频繁或超出配额 — ${message || '请稍后再试'}`
     case 500: return `方舟服务错误 — ${message || '请稍后重试'}`
     default: return `方舟 API 错误 [HTTP ${status}]: ${message || JSON.stringify(body).slice(0, 200)}`
@@ -158,7 +159,7 @@ export class MeshyAIProvider implements AIServiceProvider {
     _onProgress?: (progress: number, step: PipelineStep) => void,
     _options?: { mode?: GenerateMode }
   ): Promise<{ modelUrl: string; format: 'glb'; taskId?: string }> {
-    throw new Error('Meshy AI 后端代理尚未实现，请先使用火山方舟 Seed3D')
+    throw new Error('Meshy AI 后端代理尚未实现，请先使用火山方舟 Hitem3D')
   }
 }
 
@@ -179,10 +180,10 @@ export function createAIService(
 
 /**
  * 创建默认 Service
- *   - 默认使用火山方舟 Seed3D
+ *   - 默认使用火山方舟 Hitem3D-2.0
  *   - API Key 由后端代理管理，前端不持有
  */
 export function createAIServiceFromEnv(): { provider: 'ark'; service: AIServiceProvider } {
-  console.info('[aiService] 使用火山方舟 Seed3D 后端代理 (hd / fast 双模式)')
+  console.info('[aiService] 使用火山方舟 Hitem3D-2.0 后端代理 (hd / fast 双模式)')
   return { provider: 'ark', service: new ArkAIProvider() }
 }

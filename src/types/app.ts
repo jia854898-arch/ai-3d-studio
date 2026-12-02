@@ -107,7 +107,7 @@ export interface AppState {
   generatedModel: GeneratedModel | null
 }
 
-// ==================== 方舟 Seed3D 生成模式 ====================
+// ==================== Hitem3D-2.0 生成模式 ====================
 
 export type GenerateMode = 'hd' | 'fast'
 
@@ -120,31 +120,33 @@ export interface ArkModelConfig {
   description: string
   /** 该模式 API 参数 */
   params: {
-    /** 多边形细分等级：high 100万面 / medium 50万面 / low 10万面 */
-    subdivision_level: 'high' | 'medium' | 'low'
+    /** 模型分辨率：1536 / 1536pro */
+    resolution: '1536' | '1536pro'
+    /** 模型面数（100000-2000000） */
+    face: number
+    /** 请求类型：1 纯几何 / 3 几何+纹理 */
+    request_type: 1 | 3
     /** 输出文件格式 */
     file_format: 'glb'
-    /** 是否带纹理与 PBR 材质（Seed3D 固定开启） */
-    textured: true
   }
 }
 
-/** 火山方舟 Seed3D 图生 3D 双模式配置
- *  - hd:   medium 细分（50万面），带纹理与 PBR，用于最终渲染交付
- *  - fast: low 细分（10万面），快速确认构图与位置
+/** 火山方舟 Hitem3D-2.0（数美万物）图生 3D 双模式配置
+ *  - hd:   1536pro 分辨率 + 200万面，几何+PBR纹理一步直出
+ *  - fast: 1536 分辨率 + 20万面，快速确认构图与位置
  */
 export const ARK_GENERATE_MODES: Record<GenerateMode, ArkModelConfig> = {
   hd: {
-    model: 'doubao-seed3d-2-0-260328',
+    model: 'hitem3d-2-0-251223',
     label: '高清模型',
-    description: '50万面细分，带纹理与 PBR 材质，用于最终渲染交付',
-    params: { subdivision_level: 'medium', file_format: 'glb', textured: true },
+    description: '1536pro 超高分辨率，200万面 + PBR 纹理直出，用于最终渲染交付',
+    params: { resolution: '1536pro', face: 2000000, request_type: 3, file_format: 'glb' },
   },
   fast: {
-    model: 'doubao-seed3d-2-0-260328',
+    model: 'hitem3d-2-0-251223',
     label: '快速预览',
-    description: '10万面细分，快速确认构图与位置',
-    params: { subdivision_level: 'low', file_format: 'glb', textured: true },
+    description: '1536 分辨率，20万面，快速确认构图与位置',
+    params: { resolution: '1536', face: 200000, request_type: 3, file_format: 'glb' },
   },
 }
 
@@ -158,7 +160,7 @@ export interface AIServiceProvider {
 
   /**
    * 根据参考图片生成 3D 模型
-   * 方舟 Seed3D / Meshy 都是「创建任务 → 轮询 → 拿到产物 URL」的异步模式
+   * 方舟 Hitem3D / Meshy 都是「创建任务 → 轮询 → 拿到产物 URL」的异步模式
    *
    * @param options.mode - 'hd' 高清模型 或 'fast' 快速预览
    */
@@ -867,7 +869,7 @@ export const MODEL_STAND_OPTIONS: ModelStandOption[] = [
 
 /** Phase 2 支持的 AI Provider 列表 */
 export const AI_PROVIDERS = [
-  { name: 'ark' as const, label: '火山方舟 Seed3D', website: 'https://console.volcengine.com/ark' },
+  { name: 'ark' as const, label: '火山方舟 Hitem3D', website: 'https://console.volcengine.com/ark' },
   { name: 'meshy' as const, label: 'Meshy AI',  website: 'https://www.meshy.ai/dashboard/api-key-management' }
 ]
 
