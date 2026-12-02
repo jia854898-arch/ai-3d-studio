@@ -2,12 +2,10 @@ import { Suspense, useRef, useEffect, useMemo, useState, useCallback, Component,
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import {
   OrbitControls,
-  Float,
   Html,
   TransformControls,
 } from '@react-three/drei'
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Eye,
@@ -26,6 +24,8 @@ import {
   Download,
   Upload,
   XCircle,
+  Camera,
+  Aperture,
 } from 'lucide-react'
 import type {
   LightingConfig,
@@ -35,15 +35,18 @@ import type {
   BackgroundStyle,
   ModelStandType,
   StudioLightSystem,
-  StudioLight,
   ProductRenderState,
-  ProductLabel,
+  PhotographyModeState,
+  PhotographyModelSize,
 } from '../types/app'
-import { CAMERA_VIEW_ANGLES, AI_PROVIDERS, BACKGROUND_STYLES, MODEL_STAND_OPTIONS } from '../types/app'
+import { CAMERA_VIEW_ANGLES, AI_PROVIDERS, BACKGROUND_STYLES } from '../types/app'
 import { cn } from '../lib/utils'
 import LightPicker from './3d/LightPicker'
-import BaseMaterialApplier from './3d/BaseMaterialApplier'
-import LabelDecalRenderer from './3d/LabelDecalRenderer'
+import PlatformSystem from './3d/PlatformSystem'
+import ModelAutoAlign from './3d/ModelAutoAlign'
+import FallbackModel from './3d/FallbackModel'
+import ProductPhotographyMode from './photography/ProductPhotographyMode'
+import ProductComposition from './photography/ProductComposition'
 
 // ==================== 错误边界 ====================
 
@@ -78,7 +81,7 @@ class ThreeErrorBoundary extends Component<ThreeErrorBoundaryProps, ThreeErrorBo
 }
 
 /** 捕获 GLB 加载失败，不导致整个 Canvas 空白 */
-interface GLBErrorBoundaryProps { children: ReactNode; fallbackUrl?: string }
+interface GLBErrorBoundaryProps { children: ReactNode; platformTopY?: number }
 interface GLBErrorBoundaryState { hasError: boolean; errorMessage?: string }
 class GLBLoadErrorBoundary extends Component<GLBErrorBoundaryProps, GLBErrorBoundaryState> {
   state: GLBErrorBoundaryState = { hasError: false }
@@ -91,7 +94,7 @@ class GLBLoadErrorBoundary extends Component<GLBErrorBoundaryProps, GLBErrorBoun
   }
   render() {
     if (this.state.hasError) {
-      return <FallbackModel errorMessage={this.state.errorMessage} />
+      return <FallbackModel errorMessage={this.state.errorMessage} platformTopY={this.props.platformTopY} />
     }
     return this.props.children
   }
@@ -122,6 +125,10 @@ interface Props {
   modelStand: ModelStandType
   /** 灯光位置变化回调（预设模式下） */
   onLightPositionChange?: (x: number, y: number, z: number) => void
+  /** 商品摄影模式状态 */
+  photographyMode: PhotographyModeState
+  /** 商品摄影模式状态变化回调 */
+  onPhotographyModeChange: (state: PhotographyModeState) => void
 }
 
 /** 暴露给父组件的方法 */
@@ -149,25 +156,24 @@ const Viewer3D = forwardRef<Viewer3DHandle, Props>(function Viewer3D(props, ref)
     backgroundStyle,
     modelStand,
     onLightPositionChange,
+    photographyMode,
+    onPhotographyModeChange,
   } = props
 
   const controlsRef = useRef<any>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const [freeAngle, setFreeAngle] = useState(true)
+  // 展台顶面 Y 坐标，由 PlatformSystem 渲染后回调得到
+  const [platformTopY, setPlatformTopY] = useState(-2.6 + 0.8 * 1.8)
+
+  // 模型对齐后的世界空间尺寸（用于摄影模式自动构图）
+  const [modelSize, setModelSize] = useState<PhotographyModelSize>({ width: 1, height: 1, depth: 1 })
 
   // 根据 backgroundStyle 获取场景配置
   const sceneConfig = useMemo(() => {
     const found = BACKGROUND_STYLES.find(s => s.value === backgroundStyle)
     return found?.scene ?? BACKGROUND_STYLES[0].scene
   }, [backgroundStyle])
-
-  // 展台顶面 Y 坐标（模型放置位置）
-  // 缩放因子 1.8：让展台在预览画面中占据约 1/3
-  const STAND_SCALE = 1.8
-  const standOption = useMemo(() =>
-    MODEL_STAND_OPTIONS.find(s => s.value === modelStand) ?? MODEL_STAND_OPTIONS[0],
-  [modelStand])
-  const standTopY = -2.6 + standOption.topHeight * STAND_SCALE
 
   // 暴露捕获方法给父组件
   useImperativeHandle(ref, () => ({
@@ -219,12 +225,28 @@ const Viewer3D = forwardRef<Viewer3DHandle, Props>(function Viewer3D(props, ref)
           }
         }}
       >
-        <color attach="background" args={[sceneConfig.bgColor]} />
+        {!photographyMode.enabled && <color attach="background" args={[sceneConfig.bgColor]} />}
 
         <ThreeErrorBoundary>
           <Suspense fallback={<SceneLoading isReal={hasRealModel} />}>
-            <CameraController view={cameraView} controlsRef={controlsRef} freeAngle={freeAngle} />
+            {/* 摄影模式相机由 ProductPhotographyMode > CameraPresets 接管 */}
+            {!photographyMode.enabled && (
+              <CameraController view={cameraView} controlsRef={controlsRef} freeAngle={freeAngle} />
+            )}
 
+            {/* 摄影模式灯光由 StudioLighting 同步到 StudioLightSystem，再由 LightPicker 渲染 */}
+            {photographyMode.enabled && (
+              <ProductPhotographyMode
+                enabled={photographyMode.enabled}
+                state={photographyMode}
+                modelSize={modelSize}
+                modelCenterY={platformTopY + modelSize.height * 0.5}
+                studioLightSystem={studioLightSystem}
+                onStudioLightSystemChange={onStudioLightSystemChange}
+              />
+            )}
+
+            {/* 灯光渲染：专业灯光系统始终渲染，摄影模式下已被 StudioLighting 更新 */}
             {studioLightSystem.enabled ? (
               <>
                 <ambientLight intensity={studioLightSystem.ambientIntensity} />
@@ -234,22 +256,29 @@ const Viewer3D = forwardRef<Viewer3DHandle, Props>(function Viewer3D(props, ref)
                 />
               </>
             ) : (
-              <>
-                <SceneLighting config={lighting} />
-                <MovableStudioLight
-                  position={[lighting.lightX, lighting.lightY, lighting.lightZ]}
-                  onPositionChange={onLightPositionChange}
-                />
-              </>
+              !photographyMode.enabled && (
+                <>
+                  <SceneLighting config={lighting} />
+                  <MovableStudioLight
+                    position={[lighting.lightX, lighting.lightY, lighting.lightZ]}
+                    onPositionChange={onLightPositionChange}
+                  />
+                </>
+              )
             )}
 
-            <ModelStand3D type={modelStand} />
+            <PlatformSystem type={modelStand} onTopYChange={setPlatformTopY} />
 
-            <ModelRoot autoRotate={autoRotate} standTopY={standTopY}>
-              {hasRealModel && (
-                <GLBLoadErrorBoundary>
-                  <RealGLBModel
+            {hasRealModel ? (
+              <GLBLoadErrorBoundary platformTopY={platformTopY}>
+                <ProductComposition
+                  platformTopY={platformTopY}
+                  modelKey={generatedModel!.modelUrl}
+                  onModelSizeChange={setModelSize}
+                >
+                  <ModelAutoAlign
                     url={generatedModel!.modelUrl}
+                    platformTopY={platformTopY}
                     baseMaterial={productRenderState.baseMaterial}
                     labels={productRenderState.labels}
                     labelMaterial={productRenderState.labelMaterial}
@@ -257,13 +286,16 @@ const Viewer3D = forwardRef<Viewer3DHandle, Props>(function Viewer3D(props, ref)
                     onLabelChange={(label) => {
                       onProductRenderStateChange({
                         ...productRenderState,
-                        labels: productRenderState.labels.map((l) => (l.id === label.id ? label : l)),
+                        labels: productRenderState.labels.map((l) => (l.id === label.id ? l : l)),
                       })
                     }}
+                    autoRotate={autoRotate}
                   />
-                </GLBLoadErrorBoundary>
-              )}
-            </ModelRoot>
+                </ProductComposition>
+              </GLBLoadErrorBoundary>
+            ) : (
+              <FallbackModel platformTopY={platformTopY} />
+            )}
           </Suspense>
         </ThreeErrorBoundary>
 
@@ -322,6 +354,22 @@ const Viewer3D = forwardRef<Viewer3DHandle, Props>(function Viewer3D(props, ref)
               <Compass className="w-3 h-3 inline mr-1" />
               自由视角 {freeAngle ? '开' : '关'}
             </span>
+
+            <button
+              onClick={() =>
+                onPhotographyModeChange({ ...photographyMode, enabled: !photographyMode.enabled })
+              }
+              className={cn(
+                'px-2 py-0.5 text-[10px] rounded-md border transition-colors',
+                photographyMode.enabled
+                  ? 'bg-accent-purple/15 text-accent-purple border-accent-purple/30'
+                  : 'bg-surface-100 text-ink-500 border-black/[0.04] hover:bg-surface-200'
+              )}
+              title={photographyMode.enabled ? '退出商品摄影模式' : '进入商品摄影模式'}
+            >
+              <Aperture className="w-3 h-3 inline mr-1" />
+              {photographyMode.enabled ? '商品摄影模式' : '普通模式'}
+            </button>
           </div>
         </motion.div>
       </div>
@@ -613,86 +661,6 @@ function SceneLighting({ config }: { config: LightingConfig }) {
   )
 }
 
-// ==================== 3D 模型展台 ====================
-
-function ModelStand3D({ type }: { type: ModelStandType }) {
-  const stand = MODEL_STAND_OPTIONS.find(s => s.value === type) ?? MODEL_STAND_OPTIONS[0]
-
-  // 展台缩放因子：让展台在画面中占据约 1/3
-  const S = 1.8
-  const baseY = -2.6
-
-  // ⚠️ 所有 useMemo 必须在 switch 之前调用，保证 hooks 数量一致
-  const cubeGeo = useMemo(() => new THREE.BoxGeometry(1.4 * S, 0.8 * S, 1.4 * S), [])
-  const topGeo = useMemo(() => new THREE.CylinderGeometry(1.1 * S, 1.1 * S, 0.1 * S, 48), [])
-  const midGeo = useMemo(() => new THREE.CylinderGeometry(0.45 * S, 0.6 * S, 0.45 * S, 48), [])
-  const baseGeo = useMemo(() => new THREE.CylinderGeometry(1.0 * S, 1.1 * S, 0.15 * S, 48), [])
-  const boardGeo = useMemo(() => new THREE.BoxGeometry(2.0 * S, 0.12 * S, 1.2 * S), [])
-  const legGeo = useMemo(() => new THREE.CylinderGeometry(0.08 * S, 0.08 * S, 0.48 * S, 16), [])
-  const cylGeo = useMemo(() => new THREE.CylinderGeometry(0.9 * S, 0.95 * S, 0.75 * S, 48), [])
-
-  const legPositions: [number, number, number][] = [
-    [-0.8 * S, 0.3 * S, -0.45 * S], [0.8 * S, 0.3 * S, -0.45 * S],
-    [-0.8 * S, 0.3 * S, 0.45 * S], [0.8 * S, 0.3 * S, 0.45 * S],
-  ]
-
-  switch (type) {
-    case 'white-cube':
-      return (
-        <group position={[0, baseY, 0]}>
-          <mesh geometry={cubeGeo} position={[0, 0.4, 0]} castShadow receiveShadow>
-            <meshStandardMaterial color="#f5f5f5" roughness={0.3} metalness={0.02} />
-          </mesh>
-          <mesh position={[0, 0.8, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-            <planeGeometry args={[1.42, 1.42]} />
-            <meshStandardMaterial color="#fafafa" roughness={0.2} metalness={0.02} />
-          </mesh>
-        </group>
-      )
-    case 'marble-pedestal':
-      return (
-        <group position={[0, baseY, 0]}>
-          <mesh geometry={topGeo} position={[0, 0.6, 0]} castShadow receiveShadow>
-            <meshStandardMaterial color="#e8e4df" roughness={0.3} metalness={0.05} />
-          </mesh>
-          <mesh geometry={midGeo} position={[0, 0.325, 0]} castShadow receiveShadow>
-            <meshStandardMaterial color="#ede9e4" roughness={0.35} metalness={0.05} />
-          </mesh>
-          <mesh geometry={baseGeo} position={[0, 0.025, 0]} castShadow receiveShadow>
-            <meshStandardMaterial color="#ddd8d0" roughness={0.4} metalness={0.05} />
-          </mesh>
-        </group>
-      )
-    case 'wooden-board':
-      return (
-        <group position={[0, baseY, 0]}>
-          <mesh geometry={boardGeo} position={[0, 0.54, 0]} castShadow receiveShadow>
-            <meshStandardMaterial color="#c4a882" roughness={0.6} metalness={0} />
-          </mesh>
-          {legPositions.map((pos, i) => (
-            <mesh key={i} geometry={legGeo} position={pos} castShadow receiveShadow>
-              <meshStandardMaterial color="#8b7355" roughness={0.5} metalness={0} />
-            </mesh>
-          ))}
-        </group>
-      )
-    case 'white-cylinder':
-      return (
-        <group position={[0, baseY, 0]}>
-          <mesh geometry={cylGeo} position={[0, 0.375, 0]} castShadow receiveShadow>
-            <meshStandardMaterial color="#f0f0f0" roughness={0.3} metalness={0.03} />
-          </mesh>
-          <mesh position={[0, 0.75, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-            <circleGeometry args={[0.9, 48]} />
-            <meshStandardMaterial color="#fafafa" roughness={0.2} metalness={0.02} />
-          </mesh>
-        </group>
-      )
-    default:
-      return null
-  }
-}
-
 // ==================== 可移动打光灯 ====================
 
 function MovableStudioLight({
@@ -748,195 +716,5 @@ function MovableStudioLight({
         </mesh>
       </group>
     </TransformControls>
-  )
-}
-
-function ModelRoot({
-  children, autoRotate, standTopY
-}: {
-  children: React.ReactNode
-  autoRotate: boolean
-  standTopY: number
-}) {
-  const groupRef = useRef<THREE.Group>(null)
-  useFrame((_, delta) => {
-    if (autoRotate && groupRef.current) {
-      groupRef.current.rotation.y += delta * 0.4
-    }
-  })
-  return (
-    <Float speed={2} rotationIntensity={0} floatIntensity={0.3}>
-      <group ref={groupRef} position={[0, standTopY, 0]}>
-        {children}
-      </group>
-    </Float>
-  )
-}
-
-// ==================== 真实 GLB 模型加载（手动加载，不使用 Suspense） ====================
-
-interface RealGLBModelProps {
-  url: string
-  baseMaterial: ProductRenderState['baseMaterial']
-  labels: ProductLabel[]
-  labelMaterial: ProductRenderState['labelMaterial']
-  selectedLabelId: string | null
-  onLabelChange: (label: ProductLabel) => void
-}
-
-function RealGLBModel({
-  url,
-  baseMaterial,
-  labels,
-  labelMaterial,
-  selectedLabelId,
-  onLabelChange,
-}: RealGLBModelProps) {
-  const group = useRef<THREE.Group>(null)
-  const [gltfScene, setGltfScene] = useState<THREE.Group | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
-
-  useEffect(() => {
-    console.log('[RealGLBModel] 开始加载 GLB:', url)
-    setLoadError(null)
-    setGltfScene(null)
-
-    const loader = new GLTFLoader()
-    loader.load(
-      url,
-      (gltf: { scene: THREE.Group }) => {
-        console.log('[RealGLBModel] GLB 加载成功:', url)
-        setGltfScene(gltf.scene)
-      },
-      (progress: { loaded: number; total: number }) => {
-        if (progress.total > 0) {
-          console.log('[RealGLBModel] 加载进度:', Math.round((progress.loaded / progress.total) * 100) + '%')
-        }
-      },
-      (error: unknown) => {
-        const err = error as { message?: string }
-        console.error('[RealGLBModel] GLB 加载失败:', error)
-        setLoadError(err?.message || 'GLB 加载失败')
-      }
-    )
-
-    return () => {
-      // 清理：如果组件卸载时还在加载，不需要做特殊处理
-    }
-  }, [url])
-
-  // 居中对齐 + 缩放 (必须在条件 return 之前调用，保持 hooks 数量一致)
-  useEffect(() => {
-    if (!group.current || !gltfScene) return
-    const g = group.current
-    const box = new THREE.Box3().setFromObject(g)
-    const size = new THREE.Vector3()
-    const center = new THREE.Vector3()
-    box.getSize(size)
-    box.getCenter(center)
-    g.position.sub(center)
-    g.position.y = 0
-    const maxDim = Math.max(size.x, size.y, size.z)
-    if (maxDim > 0) {
-      g.scale.setScalar(3 / maxDim)
-    }
-    const boxAfter = new THREE.Box3().setFromObject(g)
-    g.position.y += -boxAfter.min.y - 0.001
-    g.traverse((obj: any) => {
-      if (obj.isMesh) {
-        obj.castShadow = true
-        obj.receiveShadow = true
-      }
-    })
-  }, [gltfScene])
-
-  // 加载失败 → 显示备用模型
-  if (loadError) {
-    console.warn('[RealGLBModel] 切换到备用模型')
-    return <FallbackModel errorMessage={loadError} />
-  }
-
-  // 加载中 → 显示加载提示
-  if (!gltfScene) {
-    return (
-      <Html center style={{ pointerEvents: 'none' }}>
-        <div className="glass-card px-4 py-2 flex items-center gap-2 pointer-events-none">
-          <Loader2 className="w-4 h-4 text-accent-blue animate-spin" />
-          <span className="text-sm text-ink-700">加载模型中...</span>
-        </div>
-      </Html>
-    )
-  }
-
-  return (
-    <group ref={group}>
-      <primitive object={gltfScene} />
-      <BaseMaterialApplier model={gltfScene} params={baseMaterial.params} />
-      <LabelDecalRenderer
-        model={gltfScene}
-        labels={labels}
-        labelMaterial={labelMaterial.params}
-        selectedLabelId={selectedLabelId}
-        onLabelChange={onLabelChange}
-      />
-    </group>
-  )
-}
-
-// ==================== 备用模型：程序化瓶子 + 错误提示 ====================
-
-function FallbackModel({ errorMessage }: { errorMessage?: string }) {
-  const meshRef = useRef<THREE.Mesh>(null)
-
-  // 程序化瓶子几何体（圆柱+半球顶）
-  const bottleGeometry = useMemo(() => {
-    // 瓶身：圆柱体
-    const bodyGeo = new THREE.CylinderGeometry(0.8, 0.9, 2.5, 32)
-    // 瓶颈：细圆柱体
-    const neckGeo = new THREE.CylinderGeometry(0.35, 0.5, 0.8, 32)
-    neckGeo.translate(0, 1.65, 0)
-    // 瓶盖
-    const capGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.4, 32)
-    capGeo.translate(0, 2.25, 0)
-
-    // 合并
-    const merged = new THREE.BufferGeometry()
-    // 简单方式：使用 Group 合并
-    return { body: bodyGeo, neck: neckGeo, cap: capGeo }
-  }, [])
-
-  const material = useMemo(() => new THREE.MeshStandardMaterial({
-    color: '#6366f1',
-    roughness: 0.3,
-    metalness: 0.1,
-  }), [])
-
-  const capMaterial = useMemo(() => new THREE.MeshStandardMaterial({
-    color: '#f59e0b',
-    roughness: 0.2,
-    metalness: 0.5,
-  }), [])
-
-  return (
-    <group>
-      <mesh ref={meshRef} geometry={bottleGeometry.body} material={material} castShadow receiveShadow />
-      <mesh geometry={bottleGeometry.neck} material={material} castShadow receiveShadow />
-      <mesh geometry={bottleGeometry.cap} material={capMaterial} castShadow receiveShadow />
-
-      {/* 错误提示标签 */}
-      <Html center position={[0, 2.8, 0]} style={{ pointerEvents: 'none' }}>
-        <div className="glass-card px-4 py-2 flex items-center gap-2 pointer-events-none whitespace-nowrap">
-          <AlertTriangle className="w-4 h-4 text-yellow-500 flex-shrink-0" />
-          <div>
-            <p className="text-xs font-medium text-ink-900">AI模型生成失败，加载示例模型</p>
-            {errorMessage && (
-              <p className="text-[10px] text-ink-500 mt-0.5 max-w-[260px] truncate">
-                {errorMessage.slice(0, 60)}
-              </p>
-            )}
-          </div>
-        </div>
-      </Html>
-    </group>
   )
 }
