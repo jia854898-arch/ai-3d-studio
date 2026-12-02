@@ -158,9 +158,12 @@ export class TripoAIProvider implements AIServiceProvider {
           onProgress?.(0.85, 'loading')
           const url = task.output.model_url
           console.log(`[TripoAI] 模型生成成功: ${url}`)
+          // 通过后端代理下载模型，避免浏览器直接访问 tripo-data CDN 的 CORS 限制
+          const proxyUrl = `${TRIPO_PROXY}/model?url=${encodeURIComponent(url)}`
+          console.log(`[TripoAI] 使用代理地址加载: ${proxyUrl}`)
           onProgress?.(1, 'success')
           return {
-            modelUrl: url,
+            modelUrl: proxyUrl,
             format: 'glb',
             taskId
           }

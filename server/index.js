@@ -10,6 +10,7 @@
  *   POST /api/tripo/upload       → 上传文件获取 file_token
  *   POST /api/tripo/task         → 代理 Tripo 创建任务 (JSON)
  *   GET  /api/tripo/task/:id     → 代理 Tripo 查询任务
+ *   GET  /api/tripo/model?url=.. → 代理下载 Tripo GLB 模型（解决浏览器 CORS）
  *   GET  /api/tripo/health       → 健康检查
  *
  * 支持的模型与参数：
@@ -161,6 +162,54 @@ app.get('/api/tripo/task/:taskId', async (req, res) => {
   }
 })
 
+/**
+ * GET /api/tripo/model
+ * 代理下载 Tripo 生成的 GLB 模型文件
+ * 解决浏览器直接访问 tripo-data CDN 时遇到的 CORS 限制
+ */
+app.get('/api/tripo/model', async (req, res) => {
+  try {
+    const modelUrl = req.query.url
+    if (!modelUrl || typeof modelUrl !== 'string') {
+      return res.status(400).json({ code: -1, message: '缺少 url 参数' })
+    }
+
+    console.log('[proxy] 下载模型:', modelUrl.slice(0, 80) + '...')
+    const response = await fetch(modelUrl, {
+      method: 'GET',
+      dispatcher: fetchDispatcher,
+    })
+
+    if (!response.ok) {
+      const text = await response.text()
+      throw new Error(`下载模型失败 [${response.status}]: ${text}`)
+    }
+
+    // 透传响应头
+    const contentType = response.headers.get('content-type') || 'model/gltf-binary'
+    const contentLength = response.headers.get('content-length')
+    res.setHeader('Content-Type', contentType)
+    if (contentLength) res.setHeader('Content-Length', contentLength)
+    res.setHeader('Cache-Control', 'public, max-age=300')
+
+    // 流式转发响应体
+    const reader = response.body.getReader()
+    const pump = async () => {
+      const { done, value } = await reader.read()
+      if (done) {
+        res.end()
+        return
+      }
+      res.write(Buffer.from(value))
+      await pump()
+    }
+    await pump()
+  } catch (err) {
+    console.error('[proxy] GET /model 失败:', err.message)
+    res.status(500).json({ code: -1, message: err.message })
+  }
+})
+
 // ---------- 启动 ----------
 
 app.listen(PORT, () => {
@@ -169,6 +218,7 @@ app.listen(PORT, () => {
   console.log(`  → POST /api/tripo/upload    (上传文件 → file_token)`)
   console.log(`  → POST /api/tripo/task      (JSON 创建任务)`)
   console.log(`  → GET  /api/tripo/task/:id  (查询任务状态)`)
+  console.log(`  → GET  /api/tripo/model     (代理下载 GLB 模型)`)
   console.log(`  → GET  /api/tripo/health    (健康检查)`)
   console.log(`  → Tripo Key: ${TRIPO_API_KEY ? '已配置 \u2713' : '未配置 \u2717 (Demo 模式)'}\n`)
 })

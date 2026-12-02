@@ -43,6 +43,31 @@ function inferStructureFromAspectRatio(width: number, height: number): ImageAnal
   return 'box'
 }
 
+// ==================== 产品名称关键词 → 结构覆盖 ====================
+
+const STRUCTURE_KEYWORDS: Record<ImageAnalysisResult['structure']['type'], string[]> = {
+  bottle: ['瓶', 'bottle', 'vial', 'flask', '管', 'tube', '喷雾', 'spray', '泵头', 'pump', '精华', '精油'],
+  box: ['盒', 'box', '礼盒', '套装', 'pack', 'carton', 'package'],
+  jar: ['罐', 'jar', '面霜', '膏', 'cream', '膏体', '面膜罐'],
+  cylinder: ['罐', 'can', '圆筒', 'cylinder', '气雾罐', '喷雾罐', '易拉罐'],
+  bag: ['袋', 'bag', '包', 'pouch', 'sachet', '包装袋', '软包'],
+}
+
+/**
+ * 根据产品名称关键词推断结构类型。
+ * 当名称明确包含“瓶”“盒”“罐”等字时，优先按名称判断，而不是只看图片宽高比。
+ */
+function inferStructureFromProductName(productName: string): ImageAnalysisResult['structure']['type'] | null {
+  if (!productName) return null
+  const lower = productName.toLowerCase()
+  for (const [type, keywords] of Object.entries(STRUCTURE_KEYWORDS)) {
+    if (keywords.some(k => lower.includes(k.toLowerCase()))) {
+      return type as ImageAnalysisResult['structure']['type']
+    }
+  }
+  return null
+}
+
 // ==================== 图片结构分析 ====================
 
 const STRUCT_LABELS: Record<string, string> = {
@@ -69,7 +94,10 @@ export async function analyzeProductImage(
   const h = image.height || 800
   const aspectRatio = h / w
 
-  const inferredStructure = inferStructureFromAspectRatio(w, h)
+  // 优先根据产品名称关键词判断；名称不明确时才回退到宽高比
+  const nameBasedStructure = inferStructureFromProductName(productName || '')
+  const inferredStructure = nameBasedStructure ?? inferStructureFromAspectRatio(w, h)
+  const nameOverride = !!nameBasedStructure
 
   const structureAnalysis = {
     type: inferredStructure,
@@ -86,9 +114,10 @@ export async function analyzeProductImage(
   return {
     productName: name,
     productType: inferredStructure,
-    confidence: 0.35, // 诚实标注低置信度 — 仅基于宽高比推测
+    confidence: nameOverride ? 0.75 : 0.35, // 名称辅助时提高置信度
     structure: structureAnalysis,
-    analysis: `自动推测：${structLabel}结构。图片宽高比 ${aspectRatio.toFixed(2)}:1，推断为${structureAnalysis.height === 'tall' ? '高' : structureAnalysis.height === 'short' ? '矮' : '中等'}${structureAnalysis.width === 'narrow' ? '窄' : structureAnalysis.width === 'wide' ? '宽' : '标准'}产品。建议在下方输入框中填写准确的产品名称。`,
+    analysis: nameOverride
+      ? `根据产品名称识别：${structLabel}结构。图片宽高比 ${aspectRatio.toFixed(2)}:1，但名称包含明确产品类型关键词，因此按名称推断为${structLabel}。`
+      : `自动推测：${structLabel}结构。图片宽高比 ${aspectRatio.toFixed(2)}:1，推断为${structureAnalysis.height === 'tall' ? '高' : structureAnalysis.height === 'short' ? '矮' : '中等'}${structureAnalysis.width === 'narrow' ? '窄' : structureAnalysis.width === 'wide' ? '宽' : '标准'}产品。建议在下方输入框中填写准确的产品名称以提高识别准确度。`,
   }
 }
-
