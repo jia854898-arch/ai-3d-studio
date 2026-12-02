@@ -17,6 +17,7 @@ import PhotographyPanel from './components/photography/PhotographyPanel'
 import WebGLFallback from './components/WebGLFallback'
 import ErrorBanner from './components/ErrorBanner'
 import { detectWebGL, type WebGLCheck } from './lib/webgl'
+import { useBackendStatus } from './lib/useBackendStatus'
 import type {
   ReferenceImage,
   LightingConfig,
@@ -157,6 +158,9 @@ export default function App() {
   // WebGL 预检：不支持时显示中文引导卡片，而非崩溃循环
   const [webglCheck, setWebglCheck] = useState<WebGLCheck>(() => detectWebGL())
 
+  // 后端真实状态（30s 轮询 /api/ark/health）
+  const backendStatus = useBackendStatus()
+
   // 移动端面板标签页
   const [mobileTab, setMobileTab] = useState<'upload' | 'ai' | 'label' | 'material' | 'light' | 'render'>('upload')
 
@@ -294,7 +298,7 @@ export default function App() {
         <div className="absolute bottom-1/4 left-1/4 w-[520px] h-[520px] bg-accent-purple/[0.02] rounded-full blur-3xl" />
       </div>
 
-      <Header activeNav={activeNav} onNavChange={(nav) => { setActiveNav(nav); setPanelOpen(true) }} />
+      <Header activeNav={activeNav} onNavChange={(nav) => { setActiveNav(nav); setPanelOpen(true) }} backendStatus={backendStatus} />
 
       {/* 布局：大屏左 3D + 右面板；小屏上下堆叠 + 面板标签页 */}
       <div className="flex-1 flex flex-col lg:flex-row overflow-hidden relative z-10">
@@ -396,11 +400,20 @@ export default function App() {
                 </span>
               )}
               <span className="text-ink-300">|</span>
-              <span className="text-[11px] text-ink-500 flex items-center gap-1.5">
+              <span className="text-[11px] text-ink-500 flex items-center gap-1.5 cursor-help" title={backendStatus.label}>
                 AI 后端：
                 {activeProvider ? (
-                  <span className="text-accent-blue font-medium">
+                  <span className={cn(
+                    'font-medium',
+                    backendStatus.status === 'ready' && 'text-accent-green',
+                    backendStatus.status === 'no-key' && 'text-amber-600',
+                    backendStatus.status === 'offline' && 'text-red-500',
+                    backendStatus.status === 'checking' && 'text-ink-400',
+                  )}>
                     {AI_PROVIDERS.find(p => p.name === activeProvider)?.label}
+                    {backendStatus.status === 'no-key' && ' · 未配置 Key'}
+                    {backendStatus.status === 'offline' && ' · 不可达'}
+                    {backendStatus.status === 'checking' && ' · 检测中'}
                   </span>
                 ) : (
                   <span className="text-ink-400">Mock 模式</span>
@@ -412,6 +425,14 @@ export default function App() {
               className="btn-primary text-base px-8 py-3 min-w-[200px]"
               onClick={handleGenerate3D}
               disabled={referenceImages.length === 0 || aiState.isGenerating}
+              aria-disabled={referenceImages.length === 0 || aiState.isGenerating}
+              title={
+                referenceImages.length === 0
+                  ? '请先在右侧「上传」面板添加至少 1 张产品参考图'
+                  : aiState.isGenerating
+                    ? '正在生成中，请稍候…'
+                    : '使用 Hitem3D-2.0 从参考图生成 3D 模型'
+              }
             >
               <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M14 10l-2 1m0 0l-2-1m2 1v2.5M20 7l-2 1m2-1l-2-1m2 1v2.5M14 4l-2-1-2 1M4 7l2-1M4 7l2 1M4 7v2.5M12 21l-2-1m2 1l2-1m-2 1v-2.5M6 18l-2-1v-2.5M18 18l2-1v-2.5" />

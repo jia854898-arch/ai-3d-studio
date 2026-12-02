@@ -1,4 +1,4 @@
-import { useRef, useCallback, useState } from 'react'
+import { useRef, useCallback, useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { X, Upload, ImagePlus, Trash2, Wand2, Loader2, CheckCircle2 } from 'lucide-react'
 import type { ReferenceImage, ReferenceImage as RefImg, ModelShape } from '../types/app'
@@ -23,6 +23,8 @@ interface Props {
 
 const MAX_REFERENCE_IMAGES = 5
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+/** 与 Hitem3D-2.0 图片约束一致：单张 ≤ 10MB */
+const MAX_FILE_SIZE = 10 * 1024 * 1024
 
 export default function UploadPanel({
   referenceImages,
@@ -39,6 +41,13 @@ export default function UploadPanel({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
+  const [rejectionMsg, setRejectionMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!rejectionMsg) return
+    const t = window.setTimeout(() => setRejectionMsg(null), 6000)
+    return () => window.clearTimeout(t)
+  }, [rejectionMsg])
 
   const generateId = () => Math.random().toString(36).slice(2, 11)
 
@@ -67,12 +76,23 @@ export default function UploadPanel({
   }
 
   const handleFiles = useCallback(async (files: FileList | File[]) => {
-    const fileArray = Array.from(files).filter(f =>
-      ACCEPTED_TYPES.includes(f.type)
-    )
+    const all = Array.from(files)
+    const unsupported = all.filter(f => !ACCEPTED_TYPES.includes(f.type))
+    const typed = all.filter(f => ACCEPTED_TYPES.includes(f.type))
+    const tooLarge = typed.filter(f => f.size > MAX_FILE_SIZE)
+    const acceptable = typed.filter(f => f.size <= MAX_FILE_SIZE)
 
     const remainingSlots = MAX_REFERENCE_IMAGES - referenceImages.length
-    const filesToProcess = fileArray.slice(0, remainingSlots)
+    const filesToProcess = acceptable.slice(0, Math.max(0, remainingSlots))
+    const overflow = acceptable.slice(Math.max(0, remainingSlots))
+
+    const rejectedParts: string[] = []
+    if (unsupported.length > 0) rejectedParts.push(`${unsupported.map(f => f.name).join('、')}（格式不支持，仅 JPG / PNG / WEBP）`)
+    if (tooLarge.length > 0) rejectedParts.push(`${tooLarge.map(f => f.name).join('、')}（超过 10MB）`)
+    if (overflow.length > 0) rejectedParts.push(`${overflow.length} 张超出上限（最多 ${MAX_REFERENCE_IMAGES} 张）`)
+    setRejectionMsg(rejectedParts.length > 0 ? `已忽略：${rejectedParts.join('；')}` : null)
+
+    if (filesToProcess.length === 0) return
 
     let firstDetected: { shape: ModelShape; width: number; height: number } | null = null
     let firstImage: ReferenceImage | null = null
@@ -221,6 +241,22 @@ export default function UploadPanel({
             </p>
           </div>
         </div>
+
+        {/* 被忽略文件提示条 */}
+        <AnimatePresence>
+          {rejectionMsg && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              className="mt-2.5 flex items-start gap-2 px-3 py-2 rounded-xl border border-red-500/25 bg-red-500/[0.06]"
+              role="alert"
+            >
+              <X className="w-3.5 h-3.5 text-red-500 flex-shrink-0 mt-0.5" />
+              <p className="text-[11px] text-ink-700 leading-relaxed break-words">{rejectionMsg}</p>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* 产品名称输入 */}
         <div className="mt-4">

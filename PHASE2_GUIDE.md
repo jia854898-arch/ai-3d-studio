@@ -164,7 +164,7 @@ npm run dev
 | [src/services/aiService.ts](file:///d:/工作文件/设计/网站/ai-3d-studio/src/services/aiService.ts) | ✨ 真实 Tripo AI + Meshy AI Provider（任务创建 → 2.5s 轮询 → 进度回调 → 返回 GLB URL），失败自动回退 Demo |
 | [src/App.tsx](file:///d:/工作文件/设计/网站/ai-3d-studio/src/App.tsx) | 增加 `generatedModel` state；从 `createAIServiceFromEnv()` 读取 Key；handleGenerate3D 先试真实再 fallback 模拟；底部状态栏显示当前 Provider |
 | [src/components/Viewer3D.tsx](file:///d:/工作文件/设计/网站/ai-3d-studio/src/components/Viewer3D.tsx) | 新增 `generatedModel` prop → 存在就 `useGLTF(url)` 加载真实模型，否则用本地示例；自动 Box3 缩放居中；顶部加了「Tripo AI 生成」信息卡 |
-| [.env.example](file:///d:/工作文件/设计/网站/ai-3d-studio/.env.example) | VITE_TRIPO_API_KEY / VITE_MESHY_API_KEY / VITE_FORCE_DEMO_MODE |
+| [.env.example](file:///d:/工作文件/设计/网站/ai-3d-studio/.env.example) | ARK_API_KEY（火山方舟 Hitem3D 后端代理使用；复制为 .env 后填写） |
 
 ---
 

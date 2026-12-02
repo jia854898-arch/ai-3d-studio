@@ -2,10 +2,12 @@ import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Box, History, Heart, Download, Sparkles, Layers, Menu, X } from 'lucide-react'
 import { cn } from '../lib/utils'
+import type { BackendStatusInfo } from '../lib/useBackendStatus'
 
 interface Props {
   activeNav: NavItem
   onNavChange: (nav: NavItem) => void
+  backendStatus: BackendStatusInfo
 }
 
 export type NavItem = 'model-lib' | 'history' | 'favorites' | 'export'
@@ -17,8 +19,16 @@ const NAV_ITEMS: Array<{ id: NavItem; label: string; icon: React.ReactNode; shor
   { id: 'export', label: '导出中心', icon: <Download className="w-4 h-4" />, shortcut: '4' },
 ]
 
-export default function Header({ activeNav, onNavChange }: Props) {
+export default function Header({ activeNav, onNavChange, backendStatus }: Props) {
   const [menuOpen, setMenuOpen] = useState(false)
+
+  const STATUS_UI: Record<BackendStatusInfo['status'], { dot: string; text: string; short: string }> = {
+    checking: { dot: 'bg-ink-300', text: 'text-ink-400', short: '检测中' },
+    ready: { dot: 'bg-accent-green animate-pulse shadow-[0_0_6px_rgba(52,211,153,0.5)]', text: 'text-ink-500', short: 'SYSTEM READY' },
+    'no-key': { dot: 'bg-amber-400', text: 'text-amber-600', short: 'KEY 未配置' },
+    offline: { dot: 'bg-red-500', text: 'text-red-500', short: '后端不可达' },
+  }
+  const s = STATUS_UI[backendStatus.status]
 
   const pickNav = (nav: NavItem) => {
     onNavChange(nav)
@@ -72,9 +82,9 @@ export default function Header({ activeNav, onNavChange }: Props) {
 
       {/* 右侧状态（桌面） */}
       <div className="hidden md:flex items-center gap-4">
-        <div className="flex items-center gap-2">
-          <span className="w-1.5 h-1.5 rounded-full bg-accent-green animate-pulse shadow-[0_0_6px_rgba(52,211,153,0.5)]" />
-          <span className="text-[10px] text-ink-500 font-mono">SYSTEM READY</span>
+        <div className="flex items-center gap-2 cursor-help" title={backendStatus.label}>
+          <span className={cn('w-1.5 h-1.5 rounded-full', s.dot)} />
+          <span className={cn('text-[10px] font-mono', s.text)}>{s.short}</span>
         </div>
         <div className="flex items-center gap-2 text-ink-500">
           <Sparkles className="w-3.5 h-3.5 text-accent-purple" />
