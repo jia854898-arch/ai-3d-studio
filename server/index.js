@@ -23,6 +23,7 @@
 import express from 'express'
 import cors from 'cors'
 import dotenv from 'dotenv'
+import { existsSync } from 'fs'
 import { resolve, dirname } from 'path'
 import { fileURLToPath } from 'url'
 import { ProxyAgent } from 'undici'
@@ -209,6 +210,21 @@ app.get('/api/tripo/model', async (req, res) => {
     res.status(500).json({ code: -1, message: err.message })
   }
 })
+
+// ---------- 静态资源托管（生产模式） ----------
+
+const staticDir = process.env.STATIC_DIR
+  ? resolve(process.env.STATIC_DIR)
+  : resolve(__dirname, '..', 'dist')
+
+if (existsSync(resolve(staticDir, 'index.html'))) {
+  app.use(express.static(staticDir))
+  // SPA fallback：非 /api 路径一律返回 index.html，支持 /workspace 深链接
+  app.get(/^(?!\/api\/).*/, (_req, res) => {
+    res.sendFile(resolve(staticDir, 'index.html'))
+  })
+  console.log(`[static] 托管前端构建产物: ${staticDir}`)
+}
 
 // ---------- 启动 ----------
 
