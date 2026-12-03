@@ -17,12 +17,23 @@
   }
 
   body {
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    background: #fafbfc;
-    color: #3a3d48;
+    font-family: 'Poppins', 'Inter', system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* 工具应用（/workspace）样式 */
+  body.workspace {
+    background: #fafbfc;
+    color: #3a3d48;
     overflow: hidden;
+  }
+
+  /* 营销首页（/）样式 */
+  body.landing {
+    background: #121212;
+    color: #ffffff;
+    overflow: auto;
   }
 
   ::-webkit-scrollbar {

@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useRef, Component, type ErrorInfo, type ReactNode } from 'react'
+import { useState, useCallback, useMemo, useRef, useEffect, Component, type ErrorInfo, type ReactNode } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import Header from './components/Header'
 import type { NavItem } from './components/Header'
@@ -82,6 +82,14 @@ class ViewerGuard extends Component<{ children: ReactNode }, ViewerGuardState> {
 // ==================== App 主组件 ====================
 
 export default function App() {
+  // 设置 body class 为 workspace
+  useEffect(() => {
+    document.body.className = 'workspace'
+    return () => {
+      document.body.className = ''
+    }
+  }, [])
+
   // 上传内容
   const [referenceImages, setReferenceImages] = useState<ReferenceImage[]>([])
 
