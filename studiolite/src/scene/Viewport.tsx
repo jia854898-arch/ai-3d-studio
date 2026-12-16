@@ -96,7 +96,6 @@ export default function Viewport() {
       onPointerMissed={() => select(null)}
       className="!absolute inset-0"
     >
-      <color attach="background" args={['#dcd8d0']} />
       <Suspense fallback={null}>
         <Studio />
         {objects.map((o) => (

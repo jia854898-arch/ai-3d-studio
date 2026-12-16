@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { TransformControls, useGLTF } from '@react-three/drei'
 import { useStudio } from '../store'
 import { assetById } from '../catalog'
+import LightFixture from './LightFixture'
 import type { StudioObject } from '../types'
 
 const registry = new Map<string, THREE.Group>()
@@ -98,10 +99,11 @@ export function ObjectNode({ obj }: { obj: StudioObject }) {
       {obj.kind === 'asset' && <AssetContent obj={obj} />}
       {obj.kind === 'model' && <ModelContent obj={obj} />}
       {obj.kind === 'card' && <CardContent obj={obj} />}
+      {obj.kind === 'light' && <LightFixture obj={obj} />}
       {selected && (
         <mesh rotation-x={-Math.PI / 2} position={[0, 0.005, 0]}>
-          <ringGeometry args={[0.5, 0.56, 48]} />
-          <meshBasicMaterial color="#b8552e" transparent opacity={0.9} />
+          <ringGeometry args={[obj.kind === 'light' ? 0.42 : 0.5, obj.kind === 'light' ? 0.47 : 0.56, 48]} />
+          <meshBasicMaterial color={obj.kind === 'light' ? '#d99a2b' : '#b8552e'} transparent opacity={0.9} />
         </mesh>
       )}
     </group>
@@ -134,31 +136,29 @@ export function TransformGizmo() {
   }, [selectedId])
 
   if (!target) return null
+  const snapY = (v: number) => (snap ? Math.round(v / 0.1) * 0.1 : v)
+  const snapXZ = (v: number) => (snap ? Math.round(v / 0.25) * 0.25 : v)
+  const sync = () => {
+    const p = target.position
+    updateObject(selectedId || '', {
+      position: [snapXZ(p.x), Math.max(0, Math.min(3, snapY(p.y))), snapXZ(p.z)],
+      rotationY: target.rotation.y,
+      scale: Math.max(0.1, Math.min(5, target.scale.x)),
+    })
+  }
   return (
     <TransformControls
       object={target}
       mode={mode}
-      showY={mode !== 'translate'}
       showX={mode !== 'rotate'}
+      showY={mode === 'translate'}
       showZ={mode !== 'rotate' && mode !== 'scale'}
       onMouseDown={() => setOrbitEnabled(false)}
       onMouseUp={() => {
         setOrbitEnabled(true)
-        const p = target.position
-        updateObject(target.userData?.id || selectedId || '', {
-          position: [p.x, 0, p.z],
-          rotationY: target.rotation.y,
-          scale: Math.max(0.1, Math.min(5, target.scale.x)),
-        })
+        sync()
       }}
-      onObjectChange={() => {
-        const p = target.position
-        updateObject(selectedId || '', {
-          position: [snap ? Math.round(p.x / 0.25) * 0.25 : p.x, 0, snap ? Math.round(p.z / 0.25) * 0.25 : p.z],
-          rotationY: target.rotation.y,
-          scale: Math.max(0.1, Math.min(5, target.scale.x)),
-        })
-      }}
+      onObjectChange={sync}
     />
   )
 }

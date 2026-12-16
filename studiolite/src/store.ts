@@ -1,6 +1,6 @@
 import { create } from 'zustand'
-import type { BackdropState, CameraSettings, LightState, StudioObject, SavedScene, TransformMode, Vec3 } from './types'
-import { MAX_OBJECTS } from './types'
+import type { BackdropState, CameraSettings, FixtureKind, LightState, StudioObject, SavedScene, TransformMode, Vec3 } from './types'
+import { LIGHT_PRESETS, MAX_LIGHTS, MAX_OBJECTS, HEAD_HEIGHT, aimAtCenter } from './types'
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
 
@@ -12,6 +12,19 @@ function readScenes(): Record<string, SavedScene> {
   } catch {
     return {}
   }
+}
+
+export function defaultLights(preset = 'classic'): StudioObject[] {
+  const rig = LIGHT_PRESETS[preset] || LIGHT_PRESETS.classic
+  return rig.fixtures.map((f, i) => ({
+    id: uid(),
+    kind: 'light' as const,
+    name: ['主光柔光箱', '辅光柔光箱', '轮廓桶灯'][i] || '摄影灯',
+    position: f.position,
+    rotationY: f.rotationY,
+    scale: 1,
+    light: { fixture: f.fixture, pitch: f.pitch, intensity: f.intensity, temperature: f.temperature, castShadow: f.castShadow },
+  }))
 }
 
 export interface CaptureRequest {
@@ -33,7 +46,10 @@ interface StudioState {
   cameraJump: { pos: Vec3; fov: number; stamp: number } | null
 
   addObject: (partial: Omit<StudioObject, 'id' | 'position' | 'rotationY' | 'scale'> & { position?: Vec3 }) => string | null
+  addLight: (fixture: FixtureKind) => void
+  applyRig: (preset: string) => void
   updateObject: (id: string, patch: Partial<StudioObject>) => void
+  updateLight: (id: string, patch: Partial<NonNullable<StudioObject['light']>>) => void
   removeObject: (id: string) => void
   select: (id: string | null) => void
   setMode: (m: TransformMode) => void
@@ -53,12 +69,12 @@ interface StudioState {
 let placeCount = 0
 
 export const useStudio = create<StudioState>((set, get) => ({
-  objects: [],
+  objects: defaultLights('classic'),
   selectedId: null,
   mode: 'translate',
   snap: true,
-  lights: { preset: 'classic', intensity: 1, temperature: 5500, ambient: 0.55 },
-  backdrop: { color: '#f2efe9', floor: 'matte' },
+  lights: { preset: 'classic', intensity: 1, temperature: 5500, ambient: 0.45 },
+  backdrop: { mode: 'cyclorama', color: '#f2efe9', floor: 'matte' },
   camera: { fov: 35, aspect: 'free' },
   capture: null,
   toast: null,
@@ -66,24 +82,62 @@ export const useStudio = create<StudioState>((set, get) => ({
   cameraJump: null,
 
   addObject: (partial) => {
-    if (get().objects.length >= MAX_OBJECTS) {
-      get().notify(`场景对象已达上限（${MAX_OBJECTS} 件）`)
+    const s = get()
+    const isLight = partial.kind === 'light'
+    const count = (kind: boolean) => s.objects.filter((o) => (kind ? o.kind === 'light' : o.kind !== 'light')).length
+    if (isLight ? count(true) >= MAX_LIGHTS : count(false) >= MAX_OBJECTS) {
+      s.notify(isLight ? `灯具已达上限（${MAX_LIGHTS} 盏）` : `场景对象已达上限（${MAX_OBJECTS} 件）`)
       return null
     }
     const angle = (placeCount++ % 8) * ((Math.PI * 2) / 8)
-    const r = placeCount % 3 === 1 ? 0.9 : 0
     const obj: StudioObject = {
       id: uid(),
       rotationY: 0,
       scale: 1,
-      position: [Math.sin(angle) * r, 0, Math.cos(angle) * r - 0.2],
+      position: [Math.sin(angle) * 0.9, 0, Math.cos(angle) * 0.9 - 0.2],
       ...partial,
     }
-    set((s) => ({ objects: [...s.objects, obj], selectedId: obj.id }))
+    set((st) => ({ objects: [...st.objects, obj], selectedId: obj.id }))
     return obj.id
   },
+
+  addLight: (fixture) => {
+    const s = get()
+    if (s.objects.filter((o) => o.kind === 'light').length >= MAX_LIGHTS) {
+      s.notify(`灯具已达上限（${MAX_LIGHTS} 盏）`)
+      return
+    }
+    const pos: Vec3 = fixture === 'softbox' ? [3.2, 0, 0.6] : [0, 0, -3.2]
+    const aim = aimAtCenter(pos, fixture)
+    const obj: StudioObject = {
+      id: uid(),
+      kind: 'light',
+      name: fixture === 'softbox' ? '柔光箱灯' : '桶灯',
+      position: pos,
+      rotationY: aim.rotationY,
+      scale: 1,
+      light: { fixture, pitch: aim.pitch, intensity: 1, temperature: 5500, castShadow: false },
+    }
+    set((st) => ({ objects: [...st.objects, obj], selectedId: obj.id }))
+    s.notify('已添加摄影灯，拖动灯架改变位置，旋转/俯仰改变照射方向')
+  },
+
+  applyRig: (preset) => {
+    const rig = LIGHT_PRESETS[preset]
+    if (!rig) return
+    const lights = defaultLights(preset)
+    set((s) => ({
+      objects: [...lights, ...s.objects.filter((o) => o.kind !== 'light')],
+      lights: { ...s.lights, preset, ambient: rig.ambient },
+      selectedId: null,
+    }))
+    get().notify(`已应用「${rig.label}」灯位`)
+  },
+
   updateObject: (id, patch) =>
     set((s) => ({ objects: s.objects.map((o) => (o.id === id ? { ...o, ...patch } : o)) })),
+  updateLight: (id, patch) =>
+    set((s) => ({ objects: s.objects.map((o) => (o.id === id && o.light ? { ...o, light: { ...o.light, ...patch } } : o)) })),
   removeObject: (id) =>
     set((s) => ({
       objects: s.objects.filter((o) => o.id !== id),
@@ -100,7 +154,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   setOrbitEnabled: (orbitEnabled) => set({ orbitEnabled }),
   jumpCamera: (pos, fov) => set({ cameraJump: { pos, fov, stamp: Date.now() } }),
   notify: (toast) => set({ toast }),
-  clearScene: () => set({ objects: [], selectedId: null }),
+  clearScene: () => set((s) => ({ objects: s.objects.filter((o) => o.kind === 'light'), selectedId: null })),
   loadSceneData: (sc) =>
     set({ objects: sc.objects, lights: sc.lights, backdrop: sc.backdrop, camera: sc.camera, selectedId: null }),
 }))
@@ -133,3 +187,5 @@ export function deleteScene(name: string) {
   delete scenes[name]
   localStorage.setItem(SCENES_KEY, JSON.stringify(scenes))
 }
+
+export { HEAD_HEIGHT }

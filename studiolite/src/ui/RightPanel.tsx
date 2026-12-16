@@ -53,6 +53,7 @@ export default function RightPanel() {
 function ObjectTab({ hasSelection }: { hasSelection: boolean }) {
   const obj = useStudio((s) => s.objects.find((o) => o.id === s.selectedId))
   const updateObject = useStudio((s) => s.updateObject)
+  const updateLight = useStudio((s) => s.updateLight)
   const removeObject = useStudio((s) => s.removeObject)
   const addObject = useStudio((s) => s.addObject)
   const mode = useStudio((s) => s.mode)
@@ -64,22 +65,23 @@ function ObjectTab({ hasSelection }: { hasSelection: boolean }) {
     return (
       <div className="mt-8 text-center text-xs leading-relaxed text-studio-sub">
         <div className="text-3xl">👆</div>
-        <p className="mt-2">点击场景中的对象进行编辑</p>
-        <p className="mt-1">支持拖拽移动 · 旋转 · 缩放<br />Delete 键删除选中对象</p>
+        <p className="mt-2">点击场景中的产品或灯具进行编辑</p>
+        <p className="mt-1">产品支持上下左右拖拽摆放<br />灯具拖动改光位 · 旋转改照射方向<br />Delete 键删除选中对象</p>
       </div>
     )
 
+  const isLight = obj.kind === 'light'
   const modes: { id: TransformMode; label: string }[] = [
     { id: 'translate', label: '移动' },
     { id: 'rotate', label: '旋转' },
-    { id: 'scale', label: '缩放' },
+    ...(isLight ? [] : [{ id: 'scale' as TransformMode, label: '缩放' }]),
   ]
 
   return (
     <div className="flex flex-col gap-4">
       <div>
         <div className="text-sm font-semibold text-studio-ink">{obj.name}</div>
-        <div className="text-[11px] text-studio-sub">{obj.kind === 'asset' ? '素材库对象' : obj.kind === 'model' ? 'AI 生成模型' : '贴图展示卡'}</div>
+        <div className="text-[11px] text-studio-sub">{obj.kind === 'asset' ? '素材库对象' : obj.kind === 'model' ? 'AI 生成模型' : obj.kind === 'card' ? '贴图展示卡' : '实物摄影灯'}</div>
       </div>
 
       <div className="flex gap-1.5">
@@ -95,18 +97,44 @@ function ObjectTab({ hasSelection }: { hasSelection: boolean }) {
       </div>
 
       <label className="flex items-center justify-between text-xs text-studio-sub">
-        网格吸附（0.25m）
+        网格吸附
         <button onClick={toggleSnap} className={`h-5 w-9 rounded-full transition-colors ${snap ? 'bg-studio-accent' : 'bg-studio-line'}`}>
-          <span className={`block h-4 w-4 rounded-full bg-white shadow transition-transform ${snap ? 'translate-x-4.5 ml-0.5' : 'ml-0.5'}`} style={{ transform: snap ? 'translateX(16px)' : 'none' }} />
+          <span className="ml-0.5 block h-4 w-4 rounded-full bg-white shadow" style={{ transform: snap ? 'translateX(16px)' : 'none' }} />
         </button>
       </label>
 
+      <Slider label="左右位置 X" value={Number(obj.position[0].toFixed(2))} min={-4} max={4} step={0.05} unit="m" onChange={(v) => updateObject(obj.id, { position: [v, obj.position[1], obj.position[2]] })} />
+      <Slider label="前后位置 Z" value={Number(obj.position[2].toFixed(2))} min={-4} max={4} step={0.05} unit="m" onChange={(v) => updateObject(obj.id, { position: [obj.position[0], obj.position[1], v] })} />
+      <Slider label="离地高度 Y" value={Number(obj.position[1].toFixed(2))} min={0} max={3} step={0.05} unit="m" onChange={(v) => updateObject(obj.id, { position: [obj.position[0], v, obj.position[2]] })} />
       <Slider label="旋转角度" value={Math.round((obj.rotationY * 180) / Math.PI)} min={-180} max={180} step={5} unit="°" onChange={(v) => updateObject(obj.id, { rotationY: (v * Math.PI) / 180 })} />
-      <Slider label="缩放" value={Number(obj.scale.toFixed(2))} min={0.2} max={3} step={0.05} unit="×" onChange={(v) => updateObject(obj.id, { scale: v })} />
-      <Slider label="左右位置 X" value={Number(obj.position[0].toFixed(2))} min={-2.5} max={2.5} step={0.05} unit="m" onChange={(v) => updateObject(obj.id, { position: [v, 0, obj.position[2]] })} />
-      <Slider label="前后位置 Z" value={Number(obj.position[2].toFixed(2))} min={-2.5} max={2.5} step={0.05} unit="m" onChange={(v) => updateObject(obj.id, { position: [obj.position[0], 0, v] })} />
+      {!isLight && <Slider label="缩放" value={Number(obj.scale.toFixed(2))} min={0.2} max={3} step={0.05} unit="×" onChange={(v) => updateObject(obj.id, { scale: v })} />}
 
-      {obj.kind === 'asset' && (
+      {isLight && obj.light && (
+        <>
+          <div className="border-t border-studio-line pt-3">
+            <div className="mb-2 text-xs font-semibold text-studio-ink">灯光参数</div>
+            <div className="flex flex-col gap-3">
+              <Slider label="灯头俯仰" value={Math.round((obj.light.pitch * 180) / Math.PI)} min={-60} max={80} step={2} unit="°" onChange={(v) => updateLight(obj.id, { pitch: (v * Math.PI) / 180 })} />
+              <Slider label="亮度" value={Number(obj.light.intensity.toFixed(2))} min={0} max={3} step={0.05} unit="×" onChange={(v) => updateLight(obj.id, { intensity: v })} />
+              <Slider label="色温" value={obj.light.temperature} min={2500} max={8000} step={100} unit="K" onChange={(v) => updateLight(obj.id, { temperature: v })} />
+              <label className="flex items-center justify-between text-xs text-studio-sub">
+                投射阴影
+                <button
+                  onClick={() => updateLight(obj.id, { castShadow: !obj.light!.castShadow })}
+                  className={`h-5 w-9 rounded-full transition-colors ${obj.light.castShadow ? 'bg-studio-accent' : 'bg-studio-line'}`}
+                >
+                  <span className="ml-0.5 block h-4 w-4 rounded-full bg-white shadow" style={{ transform: obj.light.castShadow ? 'translateX(16px)' : 'none' }} />
+                </button>
+              </label>
+            </div>
+          </div>
+          <button onClick={() => removeObject(obj.id)} className="rounded-lg bg-red-50 py-2 text-xs text-red-600 hover:bg-red-100">
+            删除这盏灯
+          </button>
+        </>
+      )}
+
+      {!isLight && obj.kind === 'asset' && (
         <div>
           <div className="mb-1.5 text-xs text-studio-sub">材质颜色</div>
           <div className="flex flex-wrap gap-1.5">
@@ -122,17 +150,19 @@ function ObjectTab({ hasSelection }: { hasSelection: boolean }) {
         </div>
       )}
 
-      <div className="flex gap-2 pt-1">
-        <button
-          onClick={() => addObject({ kind: obj.kind, name: obj.name, assetId: obj.assetId, modelUrl: obj.modelUrl, image: obj.image, color: obj.color, position: [obj.position[0] + 0.4, 0, obj.position[2] + 0.2] })}
-          className="flex-1 rounded-lg bg-studio-bg py-2 text-xs text-studio-ink hover:bg-studio-line"
-        >
-          复制一件
-        </button>
-        <button onClick={() => removeObject(obj.id)} className="flex-1 rounded-lg bg-red-50 py-2 text-xs text-red-600 hover:bg-red-100">
-          删除
-        </button>
-      </div>
+      {!isLight && (
+        <div className="flex gap-2 pt-1">
+          <button
+            onClick={() => addObject({ kind: obj.kind, name: obj.name, assetId: obj.assetId, modelUrl: obj.modelUrl, image: obj.image, color: obj.color, position: [obj.position[0] + 0.4, obj.position[1], obj.position[2] + 0.2] })}
+            className="flex-1 rounded-lg bg-studio-bg py-2 text-xs text-studio-ink hover:bg-studio-line"
+          >
+            复制一件
+          </button>
+          <button onClick={() => removeObject(obj.id)} className="flex-1 rounded-lg bg-red-50 py-2 text-xs text-red-600 hover:bg-red-100">
+            删除
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -142,16 +172,21 @@ function LightTab() {
   const setLights = useStudio((s) => s.setLights)
   const backdrop = useStudio((s) => s.backdrop)
   const setBackdrop = useStudio((s) => s.setBackdrop)
+  const applyRig = useStudio((s) => s.applyRig)
+  const addLight = useStudio((s) => s.addLight)
+  const select = useStudio((s) => s.select)
+  const selectedId = useStudio((s) => s.selectedId)
+  const fixtures = useStudio((s) => s.objects.filter((o) => o.kind === 'light'))
 
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <div className="mb-1.5 text-xs text-studio-sub">灯光预设</div>
+        <div className="mb-1.5 text-xs text-studio-sub">打光预设（仿 C4D 三点布光，一键复位灯位）</div>
         <div className="grid grid-cols-2 gap-1.5">
           {Object.entries(LIGHT_PRESETS).map(([id, p]) => (
             <button
               key={id}
-              onClick={() => setLights({ preset: id, ambient: p.ambient })}
+              onClick={() => applyRig(id)}
               className={`rounded-lg py-2 text-xs transition-colors ${lights.preset === id ? 'bg-studio-ink text-white' : 'bg-studio-bg text-studio-sub hover:bg-studio-line'}`}
             >
               {p.label}
@@ -159,12 +194,57 @@ function LightTab() {
           ))}
         </div>
       </div>
-      <Slider label="灯光亮度" value={lights.intensity} min={0.2} max={2} step={0.05} unit="×" onChange={(v) => setLights({ intensity: v })} />
-      <Slider label="色温" value={lights.temperature} min={2500} max={7500} step={100} unit="K" onChange={(v) => setLights({ temperature: v })} />
+
+      <div>
+        <div className="mb-1.5 flex items-center justify-between text-xs text-studio-sub">
+          <span>场景灯具（点击选中后可拖拽）</span>
+          <span>{fixtures.length}/6</span>
+        </div>
+        <div className="flex flex-col gap-1">
+          {fixtures.map((f) => (
+            <button
+              key={f.id}
+              onClick={() => select(f.id)}
+              className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${selectedId === f.id ? 'bg-studio-ink text-white' : 'bg-studio-bg text-studio-sub hover:bg-studio-line'}`}
+            >
+              <span>{f.light?.fixture === 'softbox' ? '🔲' : '🔦'}</span>
+              <span className="flex-1 truncate">{f.name}</span>
+              <span className="opacity-70">{(f.light?.intensity ?? 1).toFixed(1)}×</span>
+            </button>
+          ))}
+        </div>
+        <div className="mt-2 flex gap-1.5">
+          <button onClick={() => addLight('softbox')} className="flex-1 rounded-lg bg-studio-accentSoft py-1.5 text-xs text-studio-accent hover:bg-orange-100">
+            + 柔光箱
+          </button>
+          <button onClick={() => addLight('barrel')} className="flex-1 rounded-lg bg-studio-accentSoft py-1.5 text-xs text-studio-accent hover:bg-orange-100">
+            + 桶灯
+          </button>
+        </div>
+      </div>
+
       <Slider label="环境光" value={lights.ambient} min={0} max={1} step={0.05} onChange={(v) => setLights({ ambient: v })} />
 
       <div className="border-t border-studio-line pt-3">
-        <div className="mb-1.5 text-xs text-studio-sub">背景纸颜色</div>
+        <div className="mb-1.5 text-xs text-studio-sub">背景模式</div>
+        <div className="flex gap-1.5">
+          {(
+            [
+              ['infinite', '无限纯色'],
+              ['cyclorama', '弧形天幕'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              onClick={() => setBackdrop({ mode: id })}
+              className={`flex-1 rounded-lg py-1.5 text-xs ${backdrop.mode === id ? 'bg-studio-ink text-white' : 'bg-studio-bg text-studio-sub hover:bg-studio-line'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-3 mb-1.5 text-xs text-studio-sub">背景颜色</div>
         <div className="flex gap-2">
           {BACKDROP_COLORS.map((b) => (
             <button
@@ -176,18 +256,23 @@ function LightTab() {
             />
           ))}
         </div>
-        <div className="mt-3 mb-1.5 text-xs text-studio-sub">地面质感</div>
-        <div className="flex gap-1.5">
-          {(['matte', 'glossy'] as const).map((f) => (
-            <button
-              key={f}
-              onClick={() => setBackdrop({ floor: f })}
-              className={`flex-1 rounded-lg py-1.5 text-xs ${backdrop.floor === f ? 'bg-studio-ink text-white' : 'bg-studio-bg text-studio-sub hover:bg-studio-line'}`}
-            >
-              {f === 'matte' ? '哑光纸面' : '亮面反光'}
-            </button>
-          ))}
-        </div>
+
+        {backdrop.mode === 'cyclorama' && (
+          <>
+            <div className="mt-3 mb-1.5 text-xs text-studio-sub">地面质感</div>
+            <div className="flex gap-1.5">
+              {(['matte', 'glossy'] as const).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setBackdrop({ floor: f })}
+                  className={`flex-1 rounded-lg py-1.5 text-xs ${backdrop.floor === f ? 'bg-studio-ink text-white' : 'bg-studio-bg text-studio-sub hover:bg-studio-line'}`}
+                >
+                  {f === 'matte' ? '哑光纸面' : '亮面反光'}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </div>
   )
@@ -236,7 +321,7 @@ function CameraTab() {
         </div>
       </div>
       <div className="border-t border-studio-line pt-4">
-        <div className="mb-2 text-xs text-studio-sub">拍照导出</div>
+        <div className="mb-2 text-xs text-studio-sub">拍照导出（自动隐藏灯具、保留光线）</div>
         <div className="flex gap-2">
           <button onClick={() => shoot('1080')} disabled={capturing} className="flex-1 rounded-xl bg-studio-accent py-2.5 text-sm font-semibold text-white disabled:opacity-50">
             📷 1080P
